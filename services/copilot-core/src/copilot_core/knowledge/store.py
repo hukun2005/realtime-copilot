@@ -141,11 +141,14 @@ class KnowledgeStore:
             commit_sha=commit_sha,
             source_type=source_type,
         )
-        candidate_limit = max(limit * 4, 40)
+        candidate_limit = max(limit * 8, 80)
         candidates: dict[str, dict[str, object]] = {}
         fts_ids: set[str] = set()
+        # V2.1：query_terms 已跳过跨停用词边界的噪声二元组；以下按关键词覆盖率/短语/FTS/字段命中重排。
+        scoring_terms = terms
+        term_priority = {term: index for index, term in enumerate(scoring_terms)}
 
-        fts_terms = [term for term in terms if len(term) >= 3]
+        fts_terms = [term for term in scoring_terms if len(term) >= 3]
         if fts_terms:
             fts_query = " OR ".join('"' + term.replace('"', '""') + '"' for term in fts_terms)
             try:
@@ -165,18 +168,19 @@ class KnowledgeStore:
                 candidates[str(item["chunk_id"])] = item
                 fts_ids.add(str(item["chunk_id"]))
 
-        # LIKE 回退：覆盖 2 字中文词（trigram 无法匹配）以及 FTS 漏召回。
-        for term in terms[:8]:
+        # LIKE 回退：覆盖 2 字中文词（trigram 无法匹配）以及 FTS 漏召回；同时检索代码路径。
+        for term in sorted(scoring_terms, key=lambda item: term_priority.get(item, 0))[:8]:
             escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             like = f"%{escaped}%"
             rows = self._connection.execute(
                 f"""
                 SELECT {_SELECT_COLUMNS}
                 FROM knowledge_chunks
-                WHERE (content LIKE ? ESCAPE '\\' OR symbol_name LIKE ? ESCAPE '\\'){filters}
+                WHERE (content LIKE ? ESCAPE '\\' OR symbol_name LIKE ? ESCAPE '\\' OR file_path LIKE ? ESCAPE '\\'){filters}
+                ORDER BY chunk_id ASC
                 LIMIT ?
                 """,
-                [like, like, *filter_params, candidate_limit],
+                [like, like, like, *filter_params, candidate_limit],
             ).fetchall()
             for row in rows:
                 item = dict(row)
@@ -186,17 +190,27 @@ class KnowledgeStore:
             return []
 
         lowered_query = normalize(text)
-        total_weight = sum(_term_weight(term) for term in terms)
+        total_weight = sum(_term_weight(term) for term in scoring_terms)
         scored: list[dict[str, object]] = []
         for chunk_id, item in candidates.items():
-            haystack = normalize(f"{item.get('content', '')} {item.get('symbol_name', '')}")
-            matched = sum(_term_weight(term) for term in terms if term in haystack)
+            content_norm = normalize(str(item.get("content", "")))
+            symbol_norm = normalize(str(item.get("symbol_name", "")))
+            path_norm = normalize(str(item.get("file_path", "")))
+            haystack = f"{content_norm} {symbol_norm} {path_norm}"
+            matched = sum(_term_weight(term) for term in scoring_terms if term in haystack)
             if matched == 0:
                 continue
             coverage = matched / total_weight if total_weight else 0.0
-            phrase = 1.0 if lowered_query in normalize(str(item.get("content", ""))) else 0.0
+            phrase = 1.0 if lowered_query in content_norm else 0.0
             fts_bonus = 1.0 if chunk_id in fts_ids else 0.0
-            score = round(min(1.0, 0.65 * coverage + 0.25 * phrase + 0.10 * fts_bonus), 3)
+            field_hits = sum(
+                1 for term in scoring_terms if term in symbol_norm or term in path_norm
+            )
+            field_bonus = field_hits / len(scoring_terms) if scoring_terms else 0.0
+            score = round(
+                min(1.0, 0.60 * coverage + 0.20 * phrase + 0.10 * fts_bonus + 0.10 * field_bonus),
+                3,
+            )
             if score < min_score:
                 continue
             item["score"] = score
@@ -204,7 +218,19 @@ class KnowledgeStore:
             item.setdefault("rank", None)
             scored.append(item)
         scored.sort(key=lambda item: (-float(item["score"]), str(item["chunk_id"])))
-        return scored[:limit]
+        # 内容完全相同的重复块（重复分析/重复导入）只保留得分最高的一条。
+        deduped: list[dict[str, object]] = []
+        seen_content: set[str] = set()
+        for item in scored:
+            key = normalize(" ".join(str(item.get("content", "")).split()))
+            if key and key in seen_content:
+                continue
+            if key:
+                seen_content.add(key)
+            deduped.append(item)
+            if len(deduped) >= limit:
+                break
+        return deduped
 
     def delete_by_projects(self, project_ids: list[str]) -> int:
         """删除若干项目关联的全部知识块（删除简历/项目时清理 PII）。"""

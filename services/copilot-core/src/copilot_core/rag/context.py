@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
 
 from ..detection import AnswerContext, Question
@@ -60,7 +61,11 @@ def build_rag_context(
     hits = _search(store, query, limit=limit, project_id=project_id)
     if project_id:
         hits += _search(store, query, limit=limit, source_type="technical")
+    # 合并两路检索结果时按得分排序，避免“技术知识总是排在项目证据之后”造成引用偏差。
+    with contextlib.suppress(TypeError, ValueError):
+        hits = sorted(hits, key=lambda hit: -float(hit.get("score") or 0.0))
     seen: set[str] = set()
+    seen_content: set[str] = set()
     context = RagContext()
     used = 0
     scores: list[float] = []
@@ -77,8 +82,16 @@ def build_rag_context(
         score = float(hit.get("score") or 0.0)
         confidence = str(hit.get("confidence") or ("high" if score >= 0.6 else "medium" if score >= 0.3 else "low"))
         if source == "technical":
+            content_key = " ".join(content.split()).lower()
+            if content_key in seen_content:
+                continue
+            seen_content.add(content_key)
             context.technical_knowledge.append(content)
         elif source in PROJECT_SOURCES:
+            content_key = " ".join(content.split()).lower()
+            if content_key in seen_content:
+                continue
+            seen_content.add(content_key)
             citation = {
                 "chunk_id": chunk_id,
                 "source_type": source,

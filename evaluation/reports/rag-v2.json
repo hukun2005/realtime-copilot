@@ -1,0 +1,233 @@
+{
+  "dataset": "evaluation/dataset/rag_v2.jsonl",
+  "corpus": "evaluation/dataset/rag_corpus_v2.json",
+  "corpusChunks": 14,
+  "cases": 12,
+  "k": 6,
+  "evidenceCases": 10,
+  "noEvidenceCases": 2,
+  "recallAtK": 0.95,
+  "precisionAtK": 0.2667,
+  "mrr": 1.0,
+  "evidenceRelevance": 0.6957,
+  "wrongEvidenceRate": 0.3043,
+  "noEvidenceRecognitionRate": 1.0,
+  "results": [
+    {
+      "caseId": "rag_001",
+      "category": "project_background",
+      "question": "介绍一下你的 AI-ERP 项目",
+      "retrieved": [
+        "kc_readme_overview",
+        "kc_resume_stack"
+      ],
+      "expected": [
+        "kc_resume_stack",
+        "kc_readme_overview"
+      ],
+      "recall": 1.0,
+      "precision": 0.3333,
+      "reciprocalRank": 1.0,
+      "relevantRetrieved": 2,
+      "returned": 2,
+      "noEvidenceCorrect": null
+    },
+    {
+      "caseId": "rag_002",
+      "category": "project_architecture",
+      "question": "AI-ERP 的前端和后端架构是怎样的？",
+      "retrieved": [
+        "kc_resume_stack",
+        "kc_readme_overview"
+      ],
+      "expected": [
+        "kc_resume_stack",
+        "kc_readme_overview"
+      ],
+      "recall": 1.0,
+      "precision": 0.3333,
+      "reciprocalRank": 1.0,
+      "relevantRetrieved": 2,
+      "returned": 2,
+      "noEvidenceCorrect": null
+    },
+    {
+      "caseId": "rag_003",
+      "category": "tech_choice",
+      "question": "为什么项目前端选择 Pinia 做状态管理？",
+      "retrieved": [
+        "kc_tech_pinia",
+        "kc_code_pinia",
+        "kc_resume_stack"
+      ],
+      "expected": [
+        "kc_code_pinia",
+        "kc_tech_pinia",
+        "kc_resume_stack"
+      ],
+      "recall": 1.0,
+      "precision": 0.5,
+      "reciprocalRank": 1.0,
+      "relevantRetrieved": 3,
+      "returned": 3,
+      "noEvidenceCorrect": null
+    },
+    {
+      "caseId": "rag_004",
+      "category": "code_implementation",
+      "question": "check_stock 是怎么做库存预警的？",
+      "retrieved": [
+        "kc_code_stock",
+        "kc_outcome",
+        "kc_readme_overview"
+      ],
+      "expected": [
+        "kc_code_stock"
+      ],
+      "recall": 1.0,
+      "precision": 0.1667,
+      "reciprocalRank": 1.0,
+      "relevantRetrieved": 1,
+      "returned": 3,
+      "noEvidenceCorrect": null
+    },
+    {
+      "caseId": "rag_005",
+      "category": "code_implementation",
+      "question": "补货建议的 LangGraph 工作流有哪些节点？",
+      "retrieved": [
+        "kc_code_langgraph",
+        "kc_tech_langgraph",
+        "kc_resume_stack",
+        "kc_outcome"
+      ],
+      "expected": [
+        "kc_code_langgraph",
+        "kc_tech_langgraph"
+      ],
+      "recall": 1.0,
+      "precision": 0.3333,
+      "reciprocalRank": 1.0,
+      "relevantRetrieved": 2,
+      "returned": 4,
+      "noEvidenceCorrect": null
+    },
+    {
+      "caseId": "rag_006",
+      "category": "tech_principle",
+      "question": "Redis 缓存穿透怎么解决？",
+      "retrieved": [
+        "kc_tech_redis"
+      ],
+      "expected": [
+        "kc_tech_redis"
+      ],
+      "recall": 1.0,
+      "precision": 0.1667,
+      "reciprocalRank": 1.0,
+      "relevantRetrieved": 1,
+      "returned": 1,
+      "noEvidenceCorrect": null
+    },
+    {
+      "caseId": "rag_007",
+      "category": "tech_principle",
+      "question": "PostgreSQL 的索引和事务隔离是怎么实现的？",
+      "retrieved": [
+        "kc_tech_pg_index",
+        "kc_challenge",
+        "kc_code_stock",
+        "kc_resume_stack"
+      ],
+      "expected": [
+        "kc_tech_pg_index",
+        "kc_challenge"
+      ],
+      "recall": 1.0,
+      "precision": 0.3333,
+      "reciprocalRank": 1.0,
+      "relevantRetrieved": 2,
+      "returned": 4,
+      "noEvidenceCorrect": null
+    },
+    {
+      "caseId": "rag_008",
+      "category": "personal_contribution",
+      "question": "你在 AI-ERP 项目里负责什么？",
+      "retrieved": [
+        "kc_resume_stack",
+        "kc_readme_overview"
+      ],
+      "expected": [
+        "kc_resume_stack"
+      ],
+      "recall": 1.0,
+      "precision": 0.1667,
+      "reciprocalRank": 1.0,
+      "relevantRetrieved": 1,
+      "returned": 2,
+      "noEvidenceCorrect": null
+    },
+    {
+      "caseId": "rag_009",
+      "category": "project_challenge",
+      "question": "项目里遇到的最大难点是什么，怎么保证库存一致性？",
+      "retrieved": [
+        "kc_challenge"
+      ],
+      "expected": [
+        "kc_challenge",
+        "kc_code_stock"
+      ],
+      "recall": 0.5,
+      "precision": 0.1667,
+      "reciprocalRank": 1.0,
+      "relevantRetrieved": 1,
+      "returned": 1,
+      "noEvidenceCorrect": null
+    },
+    {
+      "caseId": "rag_010",
+      "category": "project_outcome",
+      "question": "项目取得了什么成果？",
+      "retrieved": [
+        "kc_outcome"
+      ],
+      "expected": [
+        "kc_outcome"
+      ],
+      "recall": 1.0,
+      "precision": 0.1667,
+      "reciprocalRank": 1.0,
+      "relevantRetrieved": 1,
+      "returned": 1,
+      "noEvidenceCorrect": null
+    },
+    {
+      "caseId": "rag_011",
+      "category": "no_evidence",
+      "question": "你们公司去年的营收是多少？",
+      "retrieved": [],
+      "expected": [],
+      "recall": 0.0,
+      "precision": 0.0,
+      "reciprocalRank": 0.0,
+      "relevantRetrieved": 0,
+      "returned": 0,
+      "noEvidenceCorrect": true
+    },
+    {
+      "caseId": "rag_012",
+      "category": "no_evidence",
+      "question": "你用过量子计算框架吗？",
+      "retrieved": [],
+      "expected": [],
+      "recall": 0.0,
+      "precision": 0.0,
+      "reciprocalRank": 0.0,
+      "relevantRetrieved": 0,
+      "returned": 0,
+      "noEvidenceCorrect": true
+    }
+  ]
+}
