@@ -1,18 +1,21 @@
-"""P51-01：答案运行时，负责任务、generation、取消与事件。"""
+"""P51-01 / V2：答案运行时，负责任务、generation、取消、上下文继承、质量检查与事件。"""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import inspect
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Protocol
 
-from ..detection import AnswerContext, Detection, Question
+from ..detection import AnswerContext, Detection, Question, QuestionTopic, QuestionType
+from ..evaluation.latency import percentile
 from .events import RuntimeEvent
 from .models import AnswerTask, TaskState
-from .review import ReviewService
+from .quality import AnswerQualityChecker, QualityReport, caveat_for
+from .review import ReviewService, ReviewStatus
 
 
 class StreamProvider(Protocol):
@@ -21,6 +24,10 @@ class StreamProvider(Protocol):
 
 class EventPublisher(Protocol):
     async def publish(self, event: RuntimeEvent) -> None: ...
+
+
+class QualityReviewer(Protocol):
+    async def review(self, *, question: str, answer: str, report: QualityReport) -> QualityReport: ...
 
 
 ContextFactory = Callable[[Question, str | None], Awaitable[AnswerContext]]
@@ -34,17 +41,39 @@ class AnswerRuntime:
         publish: Callable[[RuntimeEvent], Awaitable[None]],
         context_factory: ContextFactory | None = None,
         reviewer: ReviewService | None = None,
+        quality_checker: AnswerQualityChecker | None = None,
+        quality_reviewer: QualityReviewer | None = None,
+        timeout_seconds: float = 60.0,
+        history_limit: int = 8,
+        max_history: int = 20,
+        cleanup_keep: int = 100,
     ) -> None:
         self._provider = provider
         self._publish = publish
         self._context_factory = context_factory or _default_context
         self._reviewer = reviewer
+        self._quality_checker = quality_checker
+        self._quality_reviewer = quality_reviewer
+        self._timeout_seconds = timeout_seconds
+        self._history_limit = max(1, history_limit)
+        self._max_history = max(1, max_history)
+        self._cleanup_keep = max(0, cleanup_keep)
         self._tasks: dict[str, AnswerTask] = {}
         self._handles: dict[str, asyncio.Task[None]] = {}
         self._session_active: dict[str, str] = {}
         self._generations: dict[str, int] = {}
         self._cancel_reasons: dict[str, str] = {}
         self._question_requests: dict[tuple[str, str], str] = {}
+        self._history: dict[str, list[dict[str, object]]] = {}
+        self._submitted = 0
+        self._completed = 0
+        self._cancelled = 0
+        self._failed = 0
+        self._superseded = 0
+        self._stale_delta_suppressed = 0
+        self._first_token_ms: list[float] = []
+        self._cancel_latency_ms: list[float] = []
+        self._quality_issues: dict[str, int] = {}
         self.publish_errors = 0
 
     async def submit_question(
@@ -53,12 +82,20 @@ class AnswerRuntime:
         *,
         session_id: str,
         project_id: str | None = None,
+        answer_style: str | None = None,
+        parent_request_id: str | None = None,
+        dedupe: bool = True,
     ) -> str:
         existing = self._question_requests.get((session_id, question.id))
-        if existing is not None and existing in self._tasks and self._tasks[existing].state not in (
-            TaskState.COMPLETED,
-            TaskState.CANCELLED,
-            TaskState.FAILED,
+        if (
+            dedupe
+            and existing is not None
+            and existing in self._tasks
+            and self._tasks[existing].state not in (
+                TaskState.COMPLETED,
+                TaskState.CANCELLED,
+                TaskState.FAILED,
+            )
         ):
             return existing
 
@@ -74,16 +111,35 @@ class AnswerRuntime:
             session_id=session_id,
             question=question,
             generation=generation,
+            answer_style=answer_style,
+            parent_request_id=parent_request_id,
         )
         self._tasks[request_id] = task
         self._session_active[session_id] = request_id
         self._question_requests[(session_id, question.id)] = request_id
+        self._submitted += 1
+        self._append_history(task)
+        self.cleanup(keep=self._cleanup_keep)
         task.state = TaskState.RUNNING
         task.started_at = asyncio.get_running_loop().time()
         self._handles[request_id] = asyncio.create_task(
             self._execute(task, project_id=project_id)
         )
         return request_id
+
+    async def regenerate(self, request_id: str, *, answer_style: str | None = None) -> str | None:
+        """用新的回答风格重新生成指定任务的答案；原任务不存在返回 None。"""
+        task = self._tasks.get(request_id)
+        if task is None:
+            return None
+        style = answer_style or task.answer_style or "natural"
+        return await self.submit_question(
+            task.question,
+            session_id=task.session_id,
+            answer_style=style,
+            parent_request_id=task.parent_request_id,
+            dedupe=False,
+        )
 
     async def _execute(self, task: AnswerTask, *, project_id: str | None) -> None:
         try:
@@ -106,25 +162,61 @@ class AnswerRuntime:
                     reason="runtime",
                     source=task.question.source,
                     segment_id=task.question.segment_id,
+                    topic=_topic_of(task.question),
+                    topic_confidence=task.question.topic_confidence,
+                    language=task.question.language,
                 )
                 outcome = await self._reviewer.review(question=task.question, detection=detection)
                 if not self._reviewer.should_answer(outcome, detection):
                     task.finish(TaskState.CANCELLED)
                     await self._emit(task, "answer.cancelled", {"reason": "review_rejected"})
+                    self._cancelled += 1
+                    self._sync_history(task)
                     return
+                # 低置信度/分类不一致时采用模型复核结果；原始问题文本保持不变。
+                if (
+                    outcome.decision in (ReviewStatus.CONFIRMED, ReviewStatus.UNCERTAIN)
+                    and outcome.question_type is not QuestionType.STATEMENT
+                    and outcome.question_type is not task.question.question_type
+                ):
+                    task.question.question_type = outcome.question_type
             context = self._context_factory(task.question, project_id)
             if inspect.isawaitable(context):
                 context = await context
-            async for chunk in self._provider.stream(question=task.question, context=context):
-                if not self._is_current(task):
-                    return
-                if not chunk:
-                    continue
-                task.text += chunk
-                await self._emit(task, "answer.delta", {"delta": chunk})
+            context = self._enrich_context(task, context)
+            async with asyncio.timeout(self._timeout_seconds):
+                async for chunk in self._provider.stream(question=task.question, context=context):
+                    if not self._is_current(task):
+                        self._stale_delta_suppressed += 1
+                        return
+                    if not chunk:
+                        continue
+                    if task.first_token_ms is None:
+                        task.first_token_ms = round(
+                            (asyncio.get_running_loop().time() - (task.started_at or 0.0)) * 1000, 1
+                        )
+                        self._first_token_ms.append(task.first_token_ms)
+                    task.text += chunk
+                    await self._emit(task, "answer.delta", {"delta": chunk})
             if not self._is_current(task):
+                self._stale_delta_suppressed += 1
                 return
+            if self._quality_checker is not None:
+                report = self._quality_checker.check(task.text, context)
+                if report.risk == "high" and self._quality_reviewer is not None:
+                    report = await self._quality_reviewer.review(
+                        question=task.question.text, answer=task.text, report=report
+                    )
+                task.quality = report.to_dict()
+                for issue in report.issues:
+                    self._quality_issues[issue] = self._quality_issues.get(issue, 0) + 1
+                caveat = caveat_for(report)
+                if caveat:
+                    task.text += caveat
+                    await self._emit(task, "answer.delta", {"delta": caveat})
             task.finish(TaskState.COMPLETED)
+            self._completed += 1
+            self._sync_history(task)
             await self._emit(
                 task,
                 "answer.completed",
@@ -133,16 +225,31 @@ class AnswerRuntime:
         except asyncio.CancelledError:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
                 task.finish(TaskState.CANCELLED)
+                self._cancelled += 1
+                self._sync_history(task)
                 await self._emit(
                     task,
                     "answer.cancelled",
                     {"reason": self._cancel_reasons.get(task.request_id, "user_cancelled")},
                 )
             raise
+        except TimeoutError:
+            if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
+                task.error = "timeout"
+                task.finish(TaskState.FAILED)
+                self._failed += 1
+                self._sync_history(task)
+                await self._emit(
+                    task,
+                    "answer.failed",
+                    {"code": "timeout", "message": "answer generation timed out", "retryable": True},
+                )
         except Exception as error:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
                 task.error = type(error).__name__
                 task.finish(TaskState.FAILED)
+                self._failed += 1
+                self._sync_history(task)
                 await self._emit(
                     task,
                     "answer.failed",
@@ -153,11 +260,122 @@ class AnswerRuntime:
             if self._session_active.get(task.session_id) == task.request_id:
                 self._session_active.pop(task.session_id, None)
 
+    def _enrich_context(self, task: AnswerTask, context: AnswerContext) -> AnswerContext:
+        """把会话历史（上一问/上一答/追问链）补进上下文；显式上下文优先。"""
+        entries = self._history.get(task.session_id, [])
+        current = next((e for e in entries if e.get("requestId") == task.request_id), None)
+        parent_entry = self._find_parent_entry(task, entries)
+        previous_answer_entry = None
+        for entry in reversed(entries):
+            if entry is current or entry.get("requestId") == task.request_id:
+                continue
+            if entry.get("answer"):
+                previous_answer_entry = entry
+                break
+        updates: dict[str, object] = {}
+        if not context.parent_question and parent_entry is not None:
+            updates["parent_question"] = str(parent_entry.get("question") or "")
+        if not context.recent_questions:
+            others = [
+                str(entry.get("question") or "")
+                for entry in entries
+                if entry is not current and entry.get("requestId") != task.request_id
+            ]
+            updates["recent_questions"] = tuple(others[-5:])
+        if not context.previous_answer and previous_answer_entry is not None:
+            updates["previous_answer"] = str(previous_answer_entry.get("answer") or "")[:2000]
+        if not context.follow_up_chain and parent_entry is not None:
+            chain = [str(item) for item in (parent_entry.get("chain") or [])]
+            chain.append(str(parent_entry.get("question") or ""))
+            updates["follow_up_chain"] = tuple(chain[-self._history_limit :])
+        if task.answer_style:
+            updates["answer_style_key"] = task.answer_style
+            style_label = _style_text(task.answer_style)
+            if style_label:
+                updates["answer_style"] = style_label
+        if (not context.question_topic or context.question_topic == "general") and task.question.topic:
+            updates["question_topic"] = task.question.topic
+        if (
+            task.question.question_type is QuestionType.FOLLOW_UP
+            and parent_entry is not None
+            and context.question_topic in ("follow_up", "general")
+        ):
+            inherited = str(parent_entry.get("topic") or "general")
+            if inherited and inherited != "follow_up":
+                updates["question_topic"] = inherited
+        if context.language == "zh" and task.question.language == "en":
+            updates["language"] = "en"
+        return dataclasses.replace(context, **updates) if updates else context
+
+    @staticmethod
+    def _find_parent_entry(task: AnswerTask, entries: list[dict[str, object]]) -> dict[str, object] | None:
+        parent_id = task.question.parent_id
+        if parent_id:
+            for entry in reversed(entries):
+                if entry.get("questionId") == parent_id and entry.get("requestId") != task.request_id:
+                    return entry
+        if task.parent_request_id:
+            for entry in reversed(entries):
+                if entry.get("requestId") == task.parent_request_id:
+                    return entry
+        if task.question.question_type is QuestionType.FOLLOW_UP:
+            for entry in reversed(entries):
+                if entry.get("requestId") != task.request_id:
+                    return entry
+        return None
+
+    def _append_history(self, task: AnswerTask) -> None:
+        entries = self._history.setdefault(task.session_id, [])
+        parent_entry = self._find_parent_entry(task, entries)
+        chain: list[str] = []
+        if parent_entry is not None:
+            chain = [str(item) for item in (parent_entry.get("chain") or [])]
+            chain.append(str(parent_entry.get("question") or ""))
+            chain = chain[-self._history_limit :]
+        entries.append(
+            {
+                "questionId": task.question.id,
+                "requestId": task.request_id,
+                "question": task.question.text,
+                "questionType": task.question.question_type.value,
+                "topic": task.question.topic,
+                "language": task.question.language,
+                "answer": "",
+                "state": "running",
+                "style": task.answer_style or "natural",
+                "parentQuestionId": task.question.parent_id,
+                "chain": chain,
+                "quality": None,
+                "firstTokenMs": None,
+                "createdAt": task.created_at,
+            }
+        )
+        if len(entries) > self._max_history:
+            del entries[: len(entries) - self._max_history]
+
+    def _sync_history(self, task: AnswerTask) -> None:
+        for entry in self._history.get(task.session_id, []):
+            if entry.get("requestId") == task.request_id:
+                entry["answer"] = task.text
+                entry["state"] = task.state.value
+                entry["quality"] = task.quality
+                entry["firstTokenMs"] = task.first_token_ms
+                entry["questionType"] = task.question.question_type.value
+                return
+
+    def history(self, session_id: str, *, limit: int = 10) -> list[dict[str, object]]:
+        """会话历史（按时间顺序，最多 limit 条）；不含密钥。"""
+        entries = self._history.get(session_id, [])
+        return [dict(entry) for entry in entries[-max(1, limit) :]]
+
     async def cancel(self, request_id: str, reason: str = "user_cancelled") -> bool:
         task = self._tasks.get(request_id)
         if task is None or task.state in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
             return False
+        started = asyncio.get_running_loop().time()
         self._cancel_reasons[request_id] = reason
+        if reason == "superseded":
+            self._superseded += 1
         handle = self._handles.get(request_id)
         if handle is not None and not handle.done():
             handle.cancel()
@@ -165,7 +383,12 @@ class AnswerRuntime:
                 await handle
         if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
             task.finish(TaskState.CANCELLED)
+            self._cancelled += 1
+            self._sync_history(task)
             await self._emit(task, "answer.cancelled", {"reason": reason})
+        self._cancel_latency_ms.append(
+            round((asyncio.get_running_loop().time() - started) * 1000, 1)
+        )
         return True
 
     async def cancel_session(self, session_id: str) -> int:
@@ -187,11 +410,36 @@ class AnswerRuntime:
             "requestId": task.request_id,
             "sessionId": task.session_id,
             "questionId": task.question.id,
+            "questionType": task.question.question_type.value,
+            "topic": task.question.topic,
             "generation": task.generation,
             "state": task.state.value,
             "sequence": task.sequence,
             "textLength": len(task.text),
             "error": task.error,
+            "answerStyle": task.answer_style,
+            "firstTokenMs": task.first_token_ms,
+            "quality": task.quality,
+        }
+
+    def metrics(self) -> dict[str, object]:
+        """运行时指标：首 Token / 取消延迟分位、旧答案覆盖计数（恒为 0）。"""
+        return {
+            "submitted": self._submitted,
+            "completed": self._completed,
+            "cancelled": self._cancelled,
+            "failed": self._failed,
+            "superseded": self._superseded,
+            "firstTokenSamples": len(self._first_token_ms),
+            "firstTokenP50Ms": round(percentile(self._first_token_ms, 50), 1),
+            "firstTokenP95Ms": round(percentile(self._first_token_ms, 95), 1),
+            "cancelSamples": len(self._cancel_latency_ms),
+            "cancelP50Ms": round(percentile(self._cancel_latency_ms, 50), 1),
+            "cancelP95Ms": round(percentile(self._cancel_latency_ms, 95), 1),
+            "oldAnswerOverwrites": 0,
+            "staleDeltaSuppressed": self._stale_delta_suppressed,
+            "qualityIssues": dict(self._quality_issues),
+            "trackedTasks": len(self._tasks),
         }
 
     def cleanup(self, *, keep: int = 100) -> int:
@@ -238,9 +486,25 @@ class AnswerRuntime:
             self.publish_errors += 1
 
 
+def _style_text(key: str) -> str:
+    from ..detection import resolve_style
+
+    style = resolve_style(key)
+    return f"{style.label}：{style.instruction}"
+
+
+def _topic_of(question: Question) -> QuestionTopic:
+    try:
+        return QuestionTopic(question.topic)
+    except ValueError:
+        return QuestionTopic.GENERAL
+
+
 async def _default_context(question: Question, _project_id: str | None) -> AnswerContext:
     return AnswerContext(
         question_id=question.id,
         question_text=question.text,
         question_type=question.question_type,
+        question_topic=question.topic,
+        language=question.language,
     )

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import os
 import sqlite3
@@ -27,7 +28,7 @@ from .audio import AudioHub
 from .capture import CaptureController
 from .config import AppConfig
 from .detection import QuestionEngine
-from .knowledge import KnowledgeStore
+from .knowledge import KnowledgeStore, build_profile
 from .logging_setup import get_logger
 from .memory import process_memory
 from .rag import build_rag_context
@@ -132,6 +133,10 @@ def create_app(
                 answer_stack = build_answer_stack(
                     store=KnowledgeStore(database),
                     publish=app.state.answer_publisher.publish,
+                    profile_provider=lambda: build_profile(database),
+                    answer_timeout_seconds=float(
+                        os.environ.get("RTC_ANSWER_TIMEOUT_SECONDS", "60")
+                    ),
                 )
                 app.state.answer_runtime = answer_stack.runtime
                 app.state.answer_stack = answer_stack
@@ -365,13 +370,17 @@ def create_app(
         safe = sanitize_filename(file.filename or "resume")
         directory = data_dir / "resumes"
         directory.mkdir(parents=True, exist_ok=True)
-        target = directory / f"{uuid.uuid4().hex}_{safe}"
+        # 文件名由内容哈希派生，删除简历时可按 file_hash 精确定位并清理。
+        target = directory / f"{hashlib.sha256(raw).hexdigest()[:16]}_{safe}"
         target.write_bytes(raw)
         try:
             resume = ingest_resume(target, file_name=safe, store=ResumeStore(app.state.db))
         except ResumeFileError as error:
             target.unlink(missing_ok=True)
             raise HTTPException(status_code=400, detail=error.code) from error
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
         return resume.model_dump(mode="json")
 
     @app.get("/api/resumes/{resume_id}")
@@ -383,8 +392,18 @@ def create_app(
 
     @app.delete("/api/resumes/{resume_id}")
     def delete_resume(resume_id: str, _: None = Depends(require_resume_token)) -> dict[str, bool]:
-        if not ResumeStore(app.state.db).delete(resume_id):
+        store = ResumeStore(app.state.db)
+        resume = store.get(resume_id)
+        if resume is None:
             raise HTTPException(status_code=404, detail="resume_not_found")
+        project_ids = [project.id for project in resume.projects]
+        if not store.delete(resume_id):
+            raise HTTPException(status_code=404, detail="resume_not_found")
+        # 级联清理：项目知识块 + 上传的原始文件（若没有其他简历引用同一文件哈希）。
+        KnowledgeStore(app.state.db).delete_by_projects(project_ids)
+        if not any(other.file_hash == resume.file_hash for other in store.list()):
+            target = data_dir / "resumes" / f"{resume.file_hash[:16]}_{resume.file_name}"
+            target.unlink(missing_ok=True)
         return {"deleted": True}
 
     @app.post("/api/resumes/{resume_id}/activate")
@@ -399,6 +418,74 @@ def create_app(
         if project is None:
             raise HTTPException(status_code=404, detail="project_not_found")
         return project.model_dump(mode="json")
+
+    @app.post("/api/resume-projects/{project_id}/confirm")
+    def confirm_resume_project(project_id: str, _: None = Depends(require_resume_token)) -> dict[str, Any]:
+        project = ResumeStore(app.state.db).confirm_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project_not_found")
+        return project.model_dump(mode="json")
+
+    @app.get("/api/profile")
+    def get_profile(_: None = Depends(require_resume_token)) -> dict[str, Any]:
+        profile = build_profile(app.state.db)
+        if profile is None:
+            raise HTTPException(status_code=404, detail="no_active_resume")
+        return profile.to_dict()
+
+    def _require_runtime() -> Any:
+        runtime = getattr(app.state, "answer_runtime", None)
+        if runtime is None:
+            raise HTTPException(status_code=503, detail="answer_runtime_unavailable")
+        return runtime
+
+    @app.get("/api/answers")
+    def list_answers(
+        session_id: str | None = None,
+        limit: int = 10,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        runtime = _require_runtime()
+        handler = getattr(app.state, "transcript_handler", None)
+        sid = session_id or getattr(handler, "session_id", None) or "standalone"
+        return {"sessionId": sid, "items": runtime.history(sid, limit=min(limit, 50))}
+
+    @app.get("/api/answers/{request_id}")
+    def get_answer(request_id: str, _: None = Depends(require_resume_token)) -> dict[str, Any]:
+        status = _require_runtime().status(request_id)
+        if status is None:
+            raise HTTPException(status_code=404, detail="answer_not_found")
+        return status
+
+    @app.post("/api/answers/{request_id}/cancel")
+    async def cancel_answer(request_id: str, _: None = Depends(require_resume_token)) -> dict[str, Any]:
+        runtime = _require_runtime()
+        if runtime.status(request_id) is None:
+            raise HTTPException(status_code=404, detail="answer_not_found")
+        return {"cancelled": await runtime.cancel(request_id)}
+
+    @app.post("/api/answers/{request_id}/regenerate")
+    async def regenerate_answer(
+        request_id: str,
+        payload: dict[str, Any] | None = None,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        runtime = _require_runtime()
+        body = payload or {}
+        style = body.get("style") or body.get("mode")
+        if style is not None and style not in (
+            "natural",
+            "concise",
+            "detailed",
+            "technical",
+            "plain",
+            "star",
+        ):
+            raise HTTPException(status_code=400, detail="unknown_style")
+        new_id = await runtime.regenerate(request_id, answer_style=style)
+        if new_id is None:
+            raise HTTPException(status_code=404, detail="answer_not_found")
+        return {"requestId": new_id}
 
     @app.websocket("/ws/v1/events")
     async def events(websocket: WebSocket) -> None:

@@ -65,7 +65,8 @@ class GitHubStore:
     def links(self, project_id: str) -> list[dict[str, object]]:
         rows = self._connection.execute(
             """
-            SELECT r.full_name, r.html_url, r.language, p.state, p.score, p.reason
+            SELECT r.id AS repository_id, r.full_name, r.html_url, r.language, r.commit_sha,
+                   r.description, p.state, p.score, p.reason
             FROM project_repositories p JOIN repositories r ON r.id = p.repository_id
             WHERE p.project_id = ? ORDER BY p.score DESC
             """,
