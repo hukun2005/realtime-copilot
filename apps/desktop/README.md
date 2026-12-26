@@ -1,19 +1,30 @@
 # 桌面端（Electron + Vue 3）
 
-Phase 1 的桌面骨架：连接 Core、展示连接状态、暴露最小 IPC 面。**不是悬浮窗**，悬浮窗交互在 Phase 6。
+连接 Core、展示连接状态、管理简历、实时采集/转写/回答事件，并提供**面试悬浮窗**（V2 阶段五）。
+
+## 悬浮窗（V2 阶段五）
+
+- 独立无边框置顶窗口 `overlay.html`（四区：运行状态 / 面试问题 / AI 回答 / 操作区），`showInactive()` 不抢会议软件焦点。
+- 操作：开始/暂停采集、重新生成、简短回答、详细回答、取消生成、切换回答风格（natural / concise / detailed / technical / plain / star）、历史问题切换。
+- 设置：不透明度（0.4–1.0）、字号缩放（0.8–1.6）、内容保护（`setContentProtection`，同时作用于主窗口与悬浮窗）、自定义全局快捷键；设置持久化到 `userData/overlay-settings.json`。
+- 默认快捷键：`Ctrl+Alt+O` 显隐、`Ctrl+Alt+P` 采集、`Ctrl+Alt+X` 取消、`Ctrl+Alt+R` 重新生成、`Ctrl+Alt+S` 切换风格、`Ctrl+Alt+[` 简短、`Ctrl+Alt+]` 详细；冲突项会提示且不影响其余快捷键。
+- 隐私边界：内容保护在 Windows 上使用 `SetWindowDisplayAffinity`，**不同会议软件/录屏工具兼容性不一致**，需实机验证；不得宣称对所有屏幕共享软件都有效。
+- 渲染进程仍只通过 preload 暴露的固定方法访问主进程；悬浮窗只读取设置与事件，不接触 token/密钥。
 
 ## 结构
 
 ```text
 src/
 ├── main/           # 主进程（CommonJS，tsc 输出到 dist/main）
-│   ├── main.ts             # 窗口、IPC、smoke 模式
-│   ├── core-connection.ts  # ws 客户端：hello、心跳、断线
+│   ├── main.ts             # 主窗口 + 悬浮窗、IPC、快捷键、smoke 模式
+│   ├── core-connection.ts  # ws 客户端：hello、心跳、断线重连、答案事件门控
 │   ├── core-state.ts       # 纯函数状态机（可单测，不依赖 Electron）
+│   ├── overlay-settings.ts # 悬浮窗设置持久化
+│   ├── shortcut-registry.ts# 全局快捷键注册/冲突/注销
 │   └── runtime-file.ts     # 读 runtime.json
-├── preload/        # contextBridge，只暴露 4 个方法
-├── renderer/       # Vue 3 + Vite
-└── shared/         # 主进程 / preload / 渲染进程共享的类型
+├── preload/        # contextBridge，只暴露固定白名单方法（无通用 invoke/send）
+├── renderer/       # Vue 3 + Vite（index.html 主窗口 + overlay.html 悬浮窗）
+└── shared/         # 主进程 / preload / 渲染进程共享的类型（含 overlay.ts 设置与快捷键）
 ```
 
 ## 开发
