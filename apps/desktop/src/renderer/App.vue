@@ -2,6 +2,15 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { DesktopSnapshot } from '../shared/status'
 import type { AnswerEvent, ResumeProjectRecord, ResumeRecord, TranscriptEvent } from '../shared/bridge'
+import type { AnswerStyleKey, OverlayAction, OverlaySettings } from '../shared/overlay'
+import {
+  ANSWER_STYLES,
+  FONT_SCALE_MAX,
+  FONT_SCALE_MIN,
+  OPACITY_MAX,
+  OPACITY_MIN,
+  OVERLAY_ACTIONS,
+} from '../shared/overlay'
 import { AnswerStore, type AnswerSessionState } from './services/answer-store'
 
 const snapshot = ref<DesktopSnapshot | null>(null)
@@ -25,10 +34,54 @@ const answerView = ref<AnswerSessionState | null>(null)
 const transcripts = ref<TranscriptEvent[]>([])
 const micEnabled = ref(false)
 const captureError = ref<string | null>(null)
+const overlaySettings = ref<OverlaySettings | null>(null)
+const shortcutDraft = ref<Record<OverlayAction, string>>({} as Record<OverlayAction, string>)
+const settingsNotice = ref<string | null>(null)
 let unsubscribeTranscript: (() => void) | undefined
 let unsubscribeAnswer: (() => void) | undefined
+let unsubscribeSettings: (() => void) | undefined
 let refreshTimer: number | undefined
 let unsubscribe: (() => void) | undefined
+
+const SHORTCUT_LABELS: Record<OverlayAction, string> = {
+  toggle: '显示 / 隐藏悬浮窗',
+  'toggle-capture': '开始 / 暂停采集',
+  cancel: '取消生成',
+  regenerate: '重新生成',
+  'cycle-style': '切换回答风格',
+  shorter: '简短回答',
+  detailed: '详细回答',
+}
+
+function applyOverlaySettings(next: OverlaySettings): void {
+  overlaySettings.value = next
+  shortcutDraft.value = { ...next.shortcuts }
+}
+
+async function loadOverlaySettings(): Promise<void> {
+  try {
+    applyOverlaySettings(await window.copilot.overlaySettings())
+  } catch (cause) {
+    settingsNotice.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function updateOverlaySettings(patch: Partial<OverlaySettings>): Promise<void> {
+  try {
+    applyOverlaySettings(await window.copilot.updateOverlaySettings(patch))
+    settingsNotice.value = '已保存'
+  } catch (cause) {
+    settingsNotice.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+function saveShortcuts(): void {
+  void updateOverlaySettings({ shortcuts: { ...shortcutDraft.value } })
+}
+
+function setOverlayStyle(style: AnswerStyleKey): void {
+  void updateOverlaySettings({ answerStyle: style })
+}
 
 const coreLabel = computed(() => {
   const phase = snapshot.value?.core.phase ?? 'idle'
@@ -225,8 +278,12 @@ onMounted(async () => {
     answerStore.apply(event)
     answerView.value = answerStore.session(event.sessionId)
   })
+  unsubscribeSettings = window.copilot.onOverlaySettings((next: OverlaySettings) => {
+    applyOverlaySettings(next)
+  })
   await refresh()
   await loadResumes()
+  await loadOverlaySettings()
   refreshTimer = window.setInterval(() => {
     void refresh()
   }, 2000)
@@ -239,6 +296,7 @@ onUnmounted(() => {
   unsubscribe?.()
   unsubscribeAnswer?.()
   unsubscribeTranscript?.()
+  unsubscribeSettings?.()
 })
 </script>
 
@@ -247,7 +305,7 @@ onUnmounted(() => {
     <header class="header">
       <div>
         <h1>RealTime Copilot</h1>
-        <p class="subtitle">Phase 1 骨架：通信与状态可见，尚未采集音频</p>
+        <p class="subtitle">实时面试辅助：采集 / 转写 / 回答事件与悬浮窗</p>
       </div>
       <div class="actions">
         <span class="mode">模式：{{ modeLabel }}</span>
@@ -327,12 +385,72 @@ onUnmounted(() => {
       </article>
     </section>
 
-    <section v-if="activeView !== 'dashboard'" class="placeholder">
+    <section v-if="activeView !== 'dashboard' && activeView !== 'settings'" class="placeholder">
       <h2>{{ views.find((item) => item.id === activeView)?.label }}</h2>
       <p v-if="activeView === 'github'">GitHub 仓库关联页面将在后续批次接入；当前后端核心已完成。</p>
       <p v-else-if="activeView === 'analysis'">代码分析页面将在后续批次接入；当前后端已完成 Tree/静态分析。</p>
-      <p v-else-if="activeView === 'knowledge'">知识库检索页面将在后续批次接入；当前 FTS5 已完成。</p>
-      <p v-else>面试设置与悬浮窗将在后续批次接入。</p>
+      <p v-else>知识库检索页面将在后续批次接入；当前 FTS5 已完成。</p>
+    </section>
+
+    <section v-if="activeView === 'settings' && overlaySettings" class="settings-panel">
+      <h2>悬浮窗与快捷键</h2>
+      <p v-if="settingsNotice" class="muted">{{ settingsNotice }}</p>
+      <label class="setting-row">
+        <input
+          type="checkbox"
+          :checked="overlaySettings.visible"
+          @change="updateOverlaySettings({ visible: !overlaySettings.visible })"
+        />
+        显示悬浮窗
+      </label>
+      <label class="setting-row">
+        <input
+          type="checkbox"
+          :checked="overlaySettings.contentProtection"
+          @change="updateOverlaySettings({ contentProtection: !overlaySettings.contentProtection })"
+        />
+        屏幕共享内容保护（Windows 使用 SetWindowDisplayAffinity，兼容性因会议软件而异）
+      </label>
+      <label class="setting-row">
+        不透明度 {{ overlaySettings.opacity.toFixed(2) }}
+        <input
+          type="range"
+          :min="OPACITY_MIN"
+          :max="OPACITY_MAX"
+          step="0.02"
+          :value="overlaySettings.opacity"
+          @change="updateOverlaySettings({ opacity: Number(($event.target as HTMLInputElement).value) })"
+        />
+      </label>
+      <label class="setting-row">
+        字体大小 {{ overlaySettings.fontScale.toFixed(2) }}x
+        <input
+          type="range"
+          :min="FONT_SCALE_MIN"
+          :max="FONT_SCALE_MAX"
+          step="0.05"
+          :value="overlaySettings.fontScale"
+          @change="updateOverlaySettings({ fontScale: Number(($event.target as HTMLInputElement).value) })"
+        />
+      </label>
+      <div class="setting-row">
+        回答风格：
+        <button
+          v-for="option in ANSWER_STYLES"
+          :key="option.key"
+          type="button"
+          :class="{ active: option.key === overlaySettings.answerStyle }"
+          @click="setOverlayStyle(option.key)"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+      <h3>全局快捷键（Ctrl+Alt 组合，可自定义）</h3>
+      <label v-for="action in OVERLAY_ACTIONS" :key="action" class="setting-row shortcut-row">
+        <span>{{ SHORTCUT_LABELS[action] }}</span>
+        <input v-model="shortcutDraft[action]" placeholder="例如 CommandOrControl+Alt+O" />
+      </label>
+      <button type="button" @click="saveShortcuts">保存快捷键</button>
     </section>
 
     <section v-if="activeView === 'dashboard'" class="capture-panel">
@@ -382,7 +500,7 @@ onUnmounted(() => {
     </section>
 
     <footer class="footer">
-      本阶段只有协议、鉴权、心跳与状态展示；音频采集、ASR、问答与悬浮窗在后续阶段实现。
+      悬浮窗可在「设置」中显示/隐藏、调整不透明度与字号、自定义全局快捷键并开启内容保护。
     </footer>
   </main>
 </template>

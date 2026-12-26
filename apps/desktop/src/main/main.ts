@@ -1,10 +1,13 @@
-import { app, BrowserWindow, ipcMain, net, protocol } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, net, protocol, screen } from 'electron'
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { AnswerStatus, AudioStatus, CoreStatus, DesktopSnapshot, RuntimeSummary } from '../shared/status'
 import type { AnswerEvent, CaptureOptions, ResumeProjectPatch, ResumeProjectRecord, ResumeRecord, TranscriptEvent } from '../shared/bridge'
+import type { OverlayAction, OverlayCommand, OverlaySettings } from '../shared/overlay'
 import { CoreConnection } from './core-connection'
 import { readRuntimeFile, resolveRuntimePath, type RuntimeFile } from './runtime-file'
+import { OverlaySettingsStore } from './overlay-settings'
+import { registerOverlayShortcuts, type ShortcutFailure } from './shortcut-registry'
 
 /**
  * 渲染进程使用 `copilot://app/` 而不是 `file://`：
@@ -22,9 +25,14 @@ const isSmokeRun = process.argv.includes('--smoke')
 const SMOKE_TIMEOUT_MS = 12_000
 const connection = new CoreConnection()
 let mainWindow: BrowserWindow | null = null
+let overlayWindow: BrowserWindow | null = null
+let settingsStore: OverlaySettingsStore | null = null
+let disposeShortcuts: (() => void) | null = null
+let pendingShortcutFailures: ShortcutFailure[] = []
 let runtime: RuntimeFile | null = null
 let rendererLoaded = false
 let smokeFinished = false
+let isQuitting = false
 let unsubscribeAnswer: (() => void) | null = null
 
 function summarizeRuntime(): RuntimeSummary {
@@ -109,13 +117,17 @@ function registerRendererProtocol(): void {
   })
 }
 
-async function coreApi<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function coreFetch(path: string, init: RequestInit = {}): Promise<Response> {
   if (!runtime) {
     throw new Error('runtime.json not found')
   }
   const headers = new Headers(init.headers)
   headers.set('X-Copilot-Token', runtime.token)
-  const response = await fetch(`http://127.0.0.1:${runtime.port}${path}`, { ...init, headers })
+  return fetch(`http://127.0.0.1:${runtime.port}${path}`, { ...init, headers })
+}
+
+async function coreApi<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await coreFetch(path, init)
   if (!response.ok) {
     throw new Error(`Core API ${path} returned ${response.status}`)
   }
@@ -141,12 +153,30 @@ async function deleteResume(id: string): Promise<void> {
 }
 
 async function cancelAnswer(requestId: string): Promise<boolean> {
-  const body = await coreApi<{ cancelled: boolean }>('/api/answers/cancel', {
+  // V2 Core：POST /api/answers/{id}/cancel；旧 Core（PR #48 基线）：POST /api/answers/cancel。
+  const first = await coreFetch(`/api/answers/${encodeURIComponent(requestId)}/cancel`, { method: 'POST' })
+  if (first.status !== 404) {
+    if (!first.ok) {
+      throw new Error(`Core API cancel returned ${first.status}`)
+    }
+    const body = (await first.json()) as { cancelled: boolean }
+    return body.cancelled
+  }
+  const legacy = await coreApi<{ cancelled: boolean }>('/api/answers/cancel', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ requestId }),
   })
-  return body.cancelled
+  return legacy.cancelled
+}
+
+async function regenerateAnswer(requestId: string, style?: string): Promise<{ requestId: string }> {
+  const payload = style ? { style } : {}
+  return coreApi<{ requestId: string }>(`/api/answers/${encodeURIComponent(requestId)}/regenerate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
 }
 
 async function updateResumeProject(id: string, patch: ResumeProjectPatch): Promise<ResumeProjectRecord> {
@@ -175,6 +205,100 @@ function createWindow(): BrowserWindow {
   return window
 }
 
+function createOverlayWindow(): BrowserWindow {
+  const { width: screenWidth } = screen.getPrimaryDisplay().workAreaSize
+  const window = new BrowserWindow({
+    width: 430,
+    height: 620,
+    x: Math.max(20, screenWidth - 460),
+    y: 60,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: true,
+    minWidth: 360,
+    minHeight: 340,
+    title: 'RealTime Copilot Overlay',
+    webPreferences: {
+      preload: join(__dirname, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  window.setAlwaysOnTop(true, 'screen-saver')
+  window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  void window.loadURL(RENDERER_ORIGIN + 'overlay.html')
+  window.on('close', (event) => {
+    if (isQuitting) return
+    event.preventDefault()
+    window.hide()
+    if (settingsStore) {
+      applyOverlaySettings(settingsStore.update({ visible: false }))
+    }
+  })
+  return window
+}
+
+function broadcast(channel: string, payload: unknown): void {
+  for (const window of [mainWindow, overlayWindow]) {
+    if (window && !window.isDestroyed()) {
+      window.webContents.send(channel, payload)
+    }
+  }
+}
+
+function applyOverlaySettings(settings: OverlaySettings): void {
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.setOpacity(settings.opacity)
+    overlayWindow.setContentProtection(settings.contentProtection)
+    if (settings.visible) {
+      overlayWindow.showInactive()
+    } else {
+      overlayWindow.hide()
+    }
+    overlayWindow.webContents.send('copilot:overlay-settings', settings)
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    // 主窗口同样启用内容保护，避免共享屏幕时暴露简历/问答内容。
+    mainWindow.setContentProtection(settings.contentProtection)
+    mainWindow.webContents.send('copilot:overlay-settings', settings)
+  }
+}
+
+function applyShortcuts(settings: OverlaySettings): void {
+  if (!settingsStore) return
+  disposeShortcuts?.()
+  disposeShortcuts = null
+  const sendAction = (action: OverlayAction): void => {
+    broadcast('copilot:overlay-command', { kind: 'action', action } satisfies OverlayCommand)
+  }
+  const registration = registerOverlayShortcuts(globalShortcut, settings.shortcuts, {
+    toggle: () => {
+      if (!settingsStore) return
+      applyOverlaySettings(settingsStore.update({ visible: !settingsStore.get().visible }))
+    },
+    'toggle-capture': () => sendAction('toggle-capture'),
+    cancel: () => sendAction('cancel'),
+    regenerate: () => sendAction('regenerate'),
+    'cycle-style': () => sendAction('cycle-style'),
+    shorter: () => sendAction('shorter'),
+    detailed: () => sendAction('detailed'),
+  })
+  disposeShortcuts = registration.dispose
+  pendingShortcutFailures = registration.failed.map((item) => ({ action: item.action, accelerator: item.accelerator }))
+  if (pendingShortcutFailures.length > 0) {
+    console.warn('[overlay] shortcut conflicts', JSON.stringify(pendingShortcutFailures))
+    broadcast('copilot:overlay-command', {
+      kind: 'shortcut-failed',
+      failed: pendingShortcutFailures,
+    } satisfies OverlayCommand)
+  }
+}
+
 function registerIpc(): void {
   ipcMain.handle('copilot:snapshot', () => snapshot())
   ipcMain.handle('copilot:audio', () => readAudioStatus())
@@ -186,6 +310,21 @@ function registerIpc(): void {
   ipcMain.handle('copilot:capture-start', (_event, options: CaptureOptions) => connection.startCapture(options))
   ipcMain.handle('copilot:capture-stop', () => connection.stopCapture())
   ipcMain.handle('copilot:answer-cancel', (_event, requestId: string) => cancelAnswer(requestId))
+  ipcMain.handle('copilot:answer-regenerate', (_event, requestId: string, style?: string) =>
+    regenerateAnswer(requestId, style),
+  )
+  ipcMain.handle('copilot:overlay-settings', () => settingsStore?.get() ?? null)
+  ipcMain.handle('copilot:overlay-settings-update', (_event, patch: Partial<OverlaySettings>) => {
+    if (!settingsStore) {
+      throw new Error('overlay settings not ready')
+    }
+    const next = settingsStore.update(patch)
+    applyOverlaySettings(next)
+    if (patch && typeof patch === 'object' && 'shortcuts' in patch) {
+      applyShortcuts(next)
+    }
+    return next
+  })
   ipcMain.handle('copilot:reconnect', async () => {
     runtime = readRuntimeFile()
     connection.setRuntime(runtime)
@@ -234,9 +373,11 @@ void app.whenReady().then(async () => {
   registerRendererProtocol()
   runtime = readRuntimeFile()
   connection.setRuntime(runtime)
+  settingsStore = new OverlaySettingsStore(join(app.getPath('userData'), 'overlay-settings.json'))
   registerIpc()
 
   mainWindow = createWindow()
+  overlayWindow = createOverlayWindow()
   if (isSmokeRun) {
     mainWindow.webContents.on('console-message', (...args: unknown[]) => {
       console.error('[renderer]', args.slice(1).join(' '))
@@ -246,15 +387,39 @@ void app.whenReady().then(async () => {
     rendererLoaded = true
     void maybeFinishSmoke()
   })
+  overlayWindow.webContents.on('did-finish-load', () => {
+    applyOverlaySettings(settingsStore!.get())
+    if (pendingShortcutFailures.length > 0) {
+      overlayWindow?.webContents.send('copilot:overlay-command', {
+        kind: 'shortcut-failed',
+        failed: pendingShortcutFailures,
+      } satisfies OverlayCommand)
+    }
+  })
+  mainWindow.on('closed', () => {
+    mainWindow = null
+    isQuitting = true
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.destroy()
+    }
+    overlayWindow = null
+    if (process.platform !== 'darwin') {
+      app.quit()
+    }
+  })
+
+  const initialSettings = settingsStore.get()
+  applyOverlaySettings(initialSettings)
+  applyShortcuts(initialSettings)
 
   unsubscribeAnswer = connection.onAnswerEvent((event) => {
-    mainWindow?.webContents.send('copilot:answer-event', event)
+    broadcast('copilot:answer-event', event)
   })
   connection.onTranscriptEvent((event: TranscriptEvent) => {
-    mainWindow?.webContents.send('copilot:transcript-event', event)
+    broadcast('copilot:transcript-event', event)
   })
   connection.onChange((status) => {
-    mainWindow?.webContents.send('copilot:core-status', status)
+    broadcast('copilot:core-status', status)
     void maybeFinishSmoke()
   })
 
@@ -262,7 +427,16 @@ void app.whenReady().then(async () => {
   await connection.connect()
 })
 
+app.on('before-quit', () => {
+  isQuitting = true
+  disposeShortcuts?.()
+  disposeShortcuts = null
+})
+
 app.on('window-all-closed', () => {
+  isQuitting = true
+  disposeShortcuts?.()
+  disposeShortcuts = null
   unsubscribeAnswer?.()
   unsubscribeAnswer = null
   connection.disconnect()

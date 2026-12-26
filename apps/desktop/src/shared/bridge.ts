@@ -1,5 +1,6 @@
 import type { EventOf } from '@realtime-copilot/protocol'
 import type { AudioStatus, CoreStatus, DesktopSnapshot } from './status'
+import type { OverlayCommand, OverlaySettings } from './overlay'
 
 export interface TranscriptEvent {
   type: 'asr.partial' | 'asr.final'
@@ -79,4 +80,14 @@ export interface CopilotBridge {
   deleteResume(id: string): Promise<void>
   /** 编辑项目字段。 */
   updateResumeProject(id: string, patch: ResumeProjectPatch): Promise<ResumeProjectRecord>
+  /** 读取悬浮窗设置（不透明度/字号/内容保护/快捷键/回答风格）。 */
+  overlaySettings(): Promise<OverlaySettings>
+  /** 更新悬浮窗设置并立即应用（窗口、快捷键、内容保护）。 */
+  updateOverlaySettings(patch: Partial<OverlaySettings>): Promise<OverlaySettings>
+  /** 按指定风格重新生成答案；返回新请求 ID。 */
+  regenerateAnswer(requestId: string, style?: string): Promise<{ requestId: string }>
+  /** 订阅主进程转发的快捷键/悬浮窗命令。 */
+  onOverlayCommand(listener: (command: OverlayCommand) => void): () => void
+  /** 订阅设置变化（来自设置面板或快捷键）。 */
+  onOverlaySettings(listener: (settings: OverlaySettings) => void): () => void
 }
