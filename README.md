@@ -134,7 +134,7 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
-| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 33 passed（含 PR #53 悬浮窗测试；未合并前主链为 15） |
+| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 33 passed（含悬浮窗 14 个测试） |
 | 类型检查 | `pnpm -r --if-present run typecheck` | 通过（含 vue-tsc） |
 | 握手端到端 | `pwsh -File scripts/e2e-smoke.ps1` | PASS |
 | 音频端到端（60s） | `pwsh -File scripts/e2e-audio.ps1 -Seconds 60` | PASS：2995 帧、注入 6 次丢帧全部识别 |
@@ -178,7 +178,7 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 | P9 性能优化 | 本地 FakeProvider 基线已建立（首 Token P50 15 ms / 取消 P95 0.2 ms / 旧答案覆盖 0 次，见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)）；真实 LLM 延迟 **BLOCKED** |
 | P10 Windows 打包 | 未开始 |
 
-### V2.0 升级进度（分阶段 PR，未合并）
+### V2.0 升级进度（分阶段 PR，已合并到 main）
 
 | 阶段 | 内容 | PR | 证据 |
 |---|---|---|---|
@@ -187,6 +187,6 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 | 阶段三 | ASR 术语表、重试、延迟与评测指标、双来源触发策略 | #51 | `test_asr_v2.py` |
 | 阶段四 / 六 | GitHub 静态分析 API 与知识库融合（事实/推断/待确认） | #52 | `test_github_analysis.py` |
 | 阶段五 | 桌面悬浮窗、设置页、全局快捷键、内容保护开关 | #53 | `apps/desktop/tests/overlay-*.test.ts` |
-| 阶段七 / 八 / 九 | 性能基线、数据导出与清空、端到端 Mock 集成、验收清单 | 阶段六 PR（见最新分支） | `test_performance_baseline.py`、`test_data_governance.py`、`test_e2e_mock_pipeline.py`、[docs/ACCEPTANCE_V2.md](docs/ACCEPTANCE_V2.md) |
+| 阶段七 / 八 / 九 | 性能基线、数据导出与清空、端到端 Mock 集成、验收清单 | #54 | `test_performance_baseline.py`、`test_data_governance.py`、`test_e2e_mock_pipeline.py`、[docs/ACCEPTANCE_V2.md](docs/ACCEPTANCE_V2.md) |
 
 真实环境（真实 DeepSeek Key、真实 ASR、真人会议语料、设备热插拔、30 分钟采集、会议软件屏幕共享兼容性、Electron 实机）均为 **BLOCKED**，详见 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 与 [docs/ACCEPTANCE_V2.md](docs/ACCEPTANCE_V2.md)。

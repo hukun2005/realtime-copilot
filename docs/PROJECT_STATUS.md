@@ -1,6 +1,6 @@
 # RealTime Copilot 项目状态（唯一事实入口）
 
-> 更新：2026-12-26（V2.0 升级阶段一至阶段九核对；阶段六分支：性能基线 / 数据治理 / 端到端 Mock 集成）。
+> 更新：2026-12-26（V2.0 阶段一至阶段九已合并到 main；合并后复验：Python 611 passed / 3 skipped，ruff 通过，桌面 33 passed）。
 > 本文件是功能完成度的统一入口；README / TEST_PLAN / IMPLEMENTATION_PLAN 中的状态以本文件为准。
 > 配套文档：[AUDIT_V2.md](AUDIT_V2.md)（审计）、[PERFORMANCE.md](PERFORMANCE.md)（性能基线）、[ACCEPTANCE_V2.md](ACCEPTANCE_V2.md)（Windows 实机验收清单）。
 
@@ -21,11 +21,11 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| Python（协议 + Core） | `uv run pytest -q` | 603 passed, 3 skipped（V2 阶段六后） |
+| Python（协议 + Core） | `uv run pytest -q` | 611 passed, 3 skipped（V2 全部合并到 main 后） |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# 音频进程 | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
-| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 33 passed（PR #53 分支，含悬浮窗 14 个新测试）；主链为 15 passed |
+| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 33 passed（含悬浮窗 14 个新测试，main 已合并 PR #53） |
 | 类型检查 | `pnpm -r --if-present run typecheck` | 通过 |
 
 ## 3. 功能状态清单
@@ -90,9 +90,9 @@
 | 答案事件 store（纯状态机） | TESTED | `src/renderer/services/answer-store.ts` | `answer-store.test.ts` | 未接入主进程 WS 订阅（PR #48 待合并） |
 | 简历管理页面 | TESTED（最小 UI） | `src/renderer/App.vue` | 无组件测试 | 上传/激活/删除/编辑项目 |
 | GitHub / 代码分析 / 知识库 / 设置页面 | NOT_STARTED | 占位 | — | — |
-| 桌面悬浮窗（四区布局、置顶、透明度、字号、内容保护、回答操作/历史/风格） | TESTED（逻辑，PR #53 分支，未合并）；Electron 实机 BLOCKED | `src/renderer/Overlay.vue`、`overlay-state.ts`、`src/main/overlay-settings.ts`、`src/main/main.ts` | `overlay-state.test.ts`、`overlay-settings.test.ts`（PR #53） | 无边框置顶 `showInactive` 不抢焦点；操作：采集/重新生成/简短/详细/取消/风格/历史；设置持久化到 `userData/overlay-settings.json` |
-| 全局快捷键（显隐/暂停/风格/重新生成/取消/简短/详细，可自定义） | TESTED（逻辑，PR #53 分支，未合并）；实机冲突 BLOCKED | `src/main/shortcut-registry.ts`、`src/shared/overlay.ts` | `shortcut-registry.test.ts`、`overlay-settings.test.ts`（PR #53） | 默认 `Ctrl+Alt+O/P/X/R/S/[/]`；冲突记录并在界面提示；主窗口「设置」页可编辑保存 |
-| 屏幕共享窗口保护 | IMPLEMENTED（`setContentProtection` 开关，PR #53 分支）；兼容性 BLOCKED | `src/main/main.ts`、`src/renderer/App.vue` | 无自动化（依赖 Electron/OS） | Windows 使用 `SetWindowDisplayAffinity`，不同会议软件兼容性需实机逐个记录；不得宣称全部有效 |
+| 桌面悬浮窗（四区布局、置顶、透明度、字号、内容保护、回答操作/历史/风格） | TESTED（逻辑，已合并 PR #53）；Electron 实机 BLOCKED | `src/renderer/Overlay.vue`、`overlay-state.ts`、`src/main/overlay-settings.ts`、`src/main/main.ts` | `overlay-state.test.ts`、`overlay-settings.test.ts`（PR #53） | 无边框置顶 `showInactive` 不抢焦点；操作：采集/重新生成/简短/详细/取消/风格/历史；设置持久化到 `userData/overlay-settings.json` |
+| 全局快捷键（显隐/暂停/风格/重新生成/取消/简短/详细，可自定义） | TESTED（逻辑，已合并 PR #53）；实机冲突 BLOCKED | `src/main/shortcut-registry.ts`、`src/shared/overlay.ts` | `shortcut-registry.test.ts`、`overlay-settings.test.ts`（PR #53） | 默认 `Ctrl+Alt+O/P/X/R/S/[/]`；冲突记录并在界面提示；主窗口「设置」页可编辑保存 |
+| 屏幕共享窗口保护 | IMPLEMENTED（`setContentProtection` 开关，已合并 PR #53）；兼容性 BLOCKED | `src/main/main.ts`、`src/renderer/App.vue` | 无自动化（依赖 Electron/OS） | Windows 使用 `SetWindowDisplayAffinity`，不同会议软件兼容性需实机逐个记录；不得宣称全部有效 |
 | API Key 安全存储（safeStorage/DPAPI） | NOT_STARTED | — | — | 当前仅 Core 从环境变量读取 `DEEPSEEK_API_KEY`；设置页密钥管理未做 |
 
 ### 3.5 工程与 CI
@@ -100,7 +100,7 @@
 | 功能 | 状态 | 备注 |
 |---|---|---|
 | GitHub Actions 四作业 CI（python / dotnet / node / windows-e2e） | TESTED | `.github/workflows/ci.yml`；协议生成一致性检查 `git diff --exit-code` |
-| 未合并 PR | 记录 | #48 `feature/p54-desktop-realtime-closure`（CLEAN/MERGEABLE，桌面答案事件+采集生命周期+DeepSeek 诊断+Mock E2E）；#49 `feature/v2-phase1-audit`（审计/状态文档/协议修复）；#50 `feature/v2-phase2-answer-engine`（回答引擎 V2）；#51 `feature/v2-phase3-asr-interview`（ASR 优化）；#52 `feature/v2-phase4-github-rag`（GitHub 分析+知识库）；#53 `feature/v2-phase5-desktop-overlay`（桌面悬浮窗，base 为 #48 分支）；阶段六 PR：`feature/v2-phase6-perf-security-e2e`（性能基线/数据治理/端到端集成/验收清单）；#36 `feature/ri-6b-github-api`（基于旧 main，已过期，不可直接合并）。**均未授权合并** |
+| PR 合并记录 | 已合并 | #48（桌面答案事件+采集生命周期+Mock E2E）、#49（审计/状态文档/协议修复）、#50（回答引擎 V2）、#51（ASR 优化）、#52（GitHub 分析+知识库）、#54（性能基线/数据治理/端到端集成/验收清单）、#53（桌面悬浮窗）已按顺序合并到 `main`；合并后修复 `app.py` 中 `cancel_answer` 函数重名（旧 `/api/answers/cancel` 处理函数改名 `cancel_answer_legacy`，保留双接口兼容）。#36 `feature/ri-6b-github-api` 仍开放（基于旧 main，已过期，不可直接合并） |
 
 ## 4. 真实环境验证情况（本次升级）
 

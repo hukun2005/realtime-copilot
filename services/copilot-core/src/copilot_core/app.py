@@ -353,7 +353,7 @@ def create_app(
         }
 
     @app.post("/api/answers/cancel")
-    async def cancel_answer(payload: dict[str, Any], _: None = Depends(require_resume_token)) -> dict[str, bool]:
+    async def cancel_answer_legacy(payload: dict[str, Any], _: None = Depends(require_resume_token)) -> dict[str, bool]:
         request_id = str(payload.get("requestId") or "").strip()
         if not request_id:
             raise HTTPException(status_code=400, detail="request_id_required")
