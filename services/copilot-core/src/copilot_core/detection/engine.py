@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import re
+
 from .classifier import Detection, QuestionType, detect_question
 from .followup import FollowUpResolver
 from .review import QuestionReviewer, apply_review
 from .state import Question, QuestionState, QuestionStore
 from .transcript import TranscriptEntry, TranscriptLog
+
+# Partial 阶段尚未说完的问句提示（只用于只读预览，不落库、不触发回答）。
+_PARTIAL_QUESTION_HINT = re.compile(
+    r"(什么|怎么|如何|为什么|哪些|是否|吗|呢|？|\?|"
+    r"你(在[^，。]{0,8})?(负责|做|主导|实现|设计|开发|搭建|怎么|如何|为什么))"
+)
 
 
 class QuestionEngine:
@@ -89,6 +97,40 @@ class QuestionEngine:
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
             return None, None
+
+    def preview(self, text: str, *, source: str = "loopback") -> dict[str, object]:
+        """V2.1：Partial 辅助问题识别提示（只读，不写入转写/问题存储，不触发回答）。
+
+        用于在 final 到达前评估“是否像问题/题型/置信度”，低置信度时不落库，
+        仍由 final 到达后的正常 ingest_final + Review 流程决定是否回答。
+        """
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return {
+                "likelyQuestion": False,
+                "confidence": 0.0,
+                "questionType": None,
+                "topic": None,
+                "language": "zh",
+            }
+        detection = detect_question(
+            text=cleaned,
+            source=source,
+            segment_id="partial_preview",
+            has_context=self.resolver.has_context(source),
+        )
+        likely = detection.is_question
+        confidence = detection.confidence
+        if not likely and _PARTIAL_QUESTION_HINT.search(cleaned):
+            likely = True
+            confidence = max(confidence, 0.45)
+        return {
+            "likelyQuestion": likely,
+            "confidence": confidence,
+            "questionType": detection.question_type.value,
+            "topic": detection.topic.value,
+            "language": detection.language,
+        }
 
     def submit_text(self, text: str, *, source: str = "loopback") -> tuple[Question | None, Detection | None]:
         """手动入口：与真实 asr.final 走同一个 ingest_final。"""

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -63,6 +64,8 @@ class SpeechSegment:
     peak_dbfs: float
     rms_dbfs: float
     end_silence_ms: int = 0
+    # V2.1：片段生成时刻（单调时钟），用于排队/过期延迟分解。
+    created_at: float = field(default_factory=time.monotonic)
 
 
 @dataclass(frozen=True)
@@ -186,11 +189,17 @@ class Segmenter:
         pre_roll_ms: int = 2000,
         max_segment_ms: int = 30_000,
         frame_ms: int = 20,
+        adaptive_end_silence: bool = False,
+        adaptive_threshold_ms: int = 8_000,
+        adaptive_step_ms: int = 120,
+        adaptive_max_extra_ms: int = 360,
     ) -> None:
         if frame_ms <= 0:
             raise ValueError("frame_ms must be positive")
         if start_ms < 0 or end_silence_ms < 0 or pre_roll_ms < 0 or max_segment_ms <= 0:
             raise ValueError("invalid VAD windows")
+        if adaptive_threshold_ms <= 0 or adaptive_step_ms <= 0 or adaptive_max_extra_ms < 0:
+            raise ValueError("invalid adaptive end-silence settings")
 
         self._vad = EnergyVad(threshold_dbfs=threshold_dbfs)
         self._start_ms = start_ms
@@ -198,6 +207,11 @@ class Segmenter:
         self._pre_roll_frames = max(1, pre_roll_ms // frame_ms)
         self._max_segment_ms = max_segment_ms
         self._frame_ms = frame_ms
+        # V2.1：可选动态静音结束阈值——长连续说话时适当延长句尾静音判定，避免面试官未说完就被截断。
+        self._adaptive_end_silence = adaptive_end_silence
+        self._adaptive_threshold_ms = adaptive_threshold_ms
+        self._adaptive_step_ms = adaptive_step_ms
+        self._adaptive_max_extra_ms = adaptive_max_extra_ms
         ring_capacity = self._pre_roll_frames + (start_ms // frame_ms) + 2
         self._states: dict[str, _SourceState] = {
             source: _SourceState(ring=deque(maxlen=ring_capacity)) for source in SOURCES
@@ -272,10 +286,21 @@ class Segmenter:
 
         events.append(VadEvent(VadEventKind.SPEECH_ONGOING, frame.source, frame.capture_ts_ns))
 
-        if current.silence_ms >= self._end_silence_ms:
+        if current.silence_ms >= self._required_end_silence_ms(current):
             events.extend(self._finish_segment(state, frame.source, frame.capture_ts_ns, split=False))
 
         return events
+
+    def _required_end_silence_ms(self, current: _SegmentState) -> int:
+        """默认固定 end_silence_ms；启用自适应后按连续说话时长分级延长（有上限）。"""
+        if not self._adaptive_end_silence:
+            return self._end_silence_ms
+        speech_ms = max(0, current.last_speech_ts_ns - current.start_ts_ns) // 1_000_000
+        if speech_ms <= self._adaptive_threshold_ms:
+            return self._end_silence_ms
+        extra_steps = (speech_ms - self._adaptive_threshold_ms) // self._adaptive_threshold_ms + 1
+        max_steps = self._adaptive_max_extra_ms // self._adaptive_step_ms
+        return self._end_silence_ms + min(extra_steps, max_steps) * self._adaptive_step_ms
 
     def flush(self, source: str, ts_ns: int | None = None) -> list[VadEvent]:
         """强制结束当前片段（采集停止时调用）。"""

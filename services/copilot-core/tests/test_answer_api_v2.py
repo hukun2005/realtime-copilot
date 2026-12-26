@@ -24,14 +24,16 @@ def docx_bytes() -> bytes:
     return buffer.getvalue()
 
 
-def upload(client: TestClient, token: str) -> dict:
+def upload(client: TestClient, token: str, raw: bytes | None = None) -> dict:
+    # V2.1：允许调用方传入同一份字节，避免重复生成 docx 时 ZIP 时间戳不同导致内容哈希不一致（CI 偶发失败）。
+    payload = raw if raw is not None else docx_bytes()
     response = client.post(
         "/api/resumes",
         headers={"X-Copilot-Token": token},
         files={
             "file": (
                 "resume.docx",
-                docx_bytes(),
+                payload,
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             )
         },
@@ -69,7 +71,7 @@ def test_delete_resume_cascades_knowledge_and_file(
 ) -> None:
     headers = {"X-Copilot-Token": token}
     raw = docx_bytes()
-    resume = upload(client, token)
+    resume = upload(client, token, raw)
     project_id = resume["projects"][0]["id"]
     KnowledgeStore(client.app.state.db).add(  # type: ignore[attr-defined]
         KnowledgeChunk(
