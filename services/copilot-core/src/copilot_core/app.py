@@ -91,6 +91,10 @@ def create_app(
         try:
             wire = event_to_wire(event)
             payload = wire["payload"]
+            # 默认只用 loopback（面试官）触发问题检测，避免用户本人麦克风语音误触发回答。
+            sources = getattr(app.state, "question_sources", {"loopback"})
+            if "all" not in sources and payload["source"] not in sources:
+                return
             question, _detection = app.state.detection.ingest_final(
                 segment_id=payload["segmentId"],
                 source=payload["source"],
@@ -193,6 +197,11 @@ def create_app(
     app.state.final_guard = FinalGuard()
     app.state.answer_publisher = AnswerEventPublisher()
     app.state.answer_runtime = None
+    app.state.question_sources = {
+        item.strip().lower()
+        for item in os.environ.get("RTC_QUESTION_SOURCES", "loopback").split(",")
+        if item.strip()
+    } or {"loopback"}
     asr_coordinator: AsrCoordinator | None = None
     provider_name = os.environ.get("RTC_ASR_PROVIDER")
     if provider_name:
@@ -432,6 +441,17 @@ def create_app(
         if profile is None:
             raise HTTPException(status_code=404, detail="no_active_resume")
         return profile.to_dict()
+
+    @app.get("/api/asr/revisions")
+    def asr_revisions(
+        limit: int = 50,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        """受鉴权接口：查看最近的转写修订记录（原始识别结果 + 修订结果）。"""
+        coordinator = getattr(app.state, "asr_coordinator", None)
+        manager = getattr(coordinator, "manager", None) if coordinator is not None else None
+        items = manager.revisions(limit=min(limit, 100)) if manager is not None else []
+        return {"items": items}
 
     def _require_runtime() -> Any:
         runtime = getattr(app.state, "answer_runtime", None)

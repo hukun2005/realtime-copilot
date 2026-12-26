@@ -20,7 +20,7 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| Python（协议 + Core） | `uv run pytest -q` | 579 passed, 3 skipped（V2 阶段二后） |
+| Python（协议 + Core） | `uv run pytest -q` | 591 passed, 3 skipped（V2 阶段三后） |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# 音频进程 | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
@@ -46,7 +46,8 @@
 | WebSocket 鉴权 / 心跳 / 角色隔离 | TESTED | `ws/connection.py`、`security.py` | `test_ws.py`、`test_ws_audio.py` | — |
 | 采集控制状态机 / sidecar 生命周期 | TESTED | `capture/controller.py`、`capture/state.py` | `test_capture_*.py` | 实机热插拔与设备切换 NOT_VERIFIED |
 | 音频接收 / 限速 / 统计 | TESTED | `audio/*` | `test_audio_*.py` | — |
-| ASR 运行时（Manager/协调器/Provider 注册表） | TESTED | `asr/*` | `test_asr*.py`、`test_aliyun*.py`、`test_deepgram*.py` | 无统一术语表；Manager 无 retryable 重试；无 partial 稳定性/术语准确率指标；成本统计缺失 |
+| ASR 运行时（Manager/协调器/Provider 注册表） | TESTED | `asr/*` | `test_asr*.py`、`test_aliyun*.py`、`test_deepgram*.py`、`test_asr_v2.py` | V2 已补：技术术语表 `asr/glossary.py`（空格/连写规范化 + 置信度/上下文门槛，保留原始与修订文本）、可重试错误重试（仅在片段尚未产出任何结果时，避免 revision 冲突）、final 延迟 P50/P95、修订记录 `GET /api/asr/revisions`；成本（token/计费）统计仍缺 |
+| 问题检测触发策略（双来源） | TESTED | `app.py` | `test_answer_runtime_app.py` | 默认仅 `loopback`（面试官）触发回答，`RTC_QUESTION_SOURCES=loopback,mic` 或 `all` 可显式开启麦克风；避免用户本人回答误触发 |
 | 阿里云 Paraformer 实时 ASR | TESTED（真实 API：TTS 音频 PASS，见 BUILD_LOG） | `asr/aliyun.py` | `test_aliyun_*.py` | 真人会议识别质量 NOT_MEASURED |
 | Deepgram Provider | TESTED（Mock/单测）；真实连接 BLOCKED（无 Key） | `asr/deepgram.py` | `test_deepgram_*.py` | — |
 | 转写装配 / 缓冲 / SQLite 持久化 | TESTED | `transcript/*` | `test_transcript_*.py` | 原始识别结果与修订历史未单独保存 |
@@ -62,7 +63,7 @@
 | 简历解析 PDF/DOCX + 项目提取 | TESTED | `resume/*` | `test_resume*.py`、`test_answer_api_v2.py` | 删除简历已级联清理上传文件（内容哈希命名）与项目知识块；无 LLM 抽取 |
 | GitHub 仓库读取 / 候选匹配 / 关联存储 | TESTED | `github/client.py`、`store.py` | `test_github.py` | 无 Core API、无分析触发、未写入知识库（PR #36 已过期） |
 | 代码分析（Tree 扫描/敏感排除/静态符号/证据报告） | TESTED | `codeintel/*` | `test_codeintel.py` | 无 API 触发、未接入知识库；分析仅为静态符号 |
-| 评测：CER/WER、检测标注集、延迟统计 | TESTED | `evaluation/*`、`evaluation/dataset` | `test_eval_*.py`、`test_answer_v2_eval.py` | V2 新增 `answer_v2.jsonl`（19 条，覆盖技术/项目/追问/缺证据/简历与 GitHub 不一致/混合/长问题/模糊/HR/行为/系统设计/算法/英文/代码）；缺技术术语准确率、Partial 稳定性 |
+| 评测：CER/WER、检测标注集、延迟统计 | TESTED | `evaluation/*`、`evaluation/dataset` | `test_eval_*.py`、`test_answer_v2_eval.py`、`test_asr_v2.py` | V2 新增 `answer_v2.jsonl`（19 条，覆盖技术/项目/追问/缺证据/简历与 GitHub 不一致/混合/长问题/模糊/HR/行为/系统设计/算法/英文/代码）、`term_accuracy`（技术术语识别准确率）、`partial_stability`（Partial 稳定性）；真实会议语料评测仍 BLOCKED |
 | SQLite 迁移 v1–v7 | TESTED | `storage/db.py` | `test_storage.py` | v7：`resume_projects.user_confirmed` |
 | 日志脱敏 / 运行文件加固 | TESTED | `logging_setup.py`、`security.py` | `test_logging.py`、`test_security.py` | — |
 
@@ -110,8 +111,8 @@
 ## 5. 已知未完成事项（V2.0 待办）
 
 1. ~~回答引擎 V2：问题细分类、个人资料模型与证据溯源、追问上下文继承、回答风格与重新生成、质量检查与真实性约束~~（阶段二已交付并 TESTED；真实 LLM 效果仍 BLOCKED）。
-2. 双来源问题检测策略：默认仅 loopback（面试官）触发回答，避免用户本人麦克风语音误触发（阶段三）。
-3. ASR：技术术语表、重试/超时/成本延迟统计、Partial 稳定性与术语准确率评测（阶段三）。
+2. ~~双来源问题检测策略：默认仅 loopback（面试官）触发回答~~（阶段三已交付）。
+3. ASR 术语表/重试/延迟统计/Partial 稳定性与术语准确率已交付；剩余：ASR 成本（token/计费）统计、真实会议录音评测与 30 分钟稳定性（BLOCKED）。
 4. ~~RAG：Hybrid 检索、去重、置信度、过滤低相关结果~~（已交付）；向量语义检索未做。
 5. GitHub 分析 API 与知识库写入（代码事实 / 模型推断 / 待用户确认分离）——个人资料模型已区分 CODE_INFERRED，但 GitHub 分析仍未接 API/知识库写入（阶段四）。
 6. 桌面悬浮窗与快捷键、隐私保护；API Key 安全存储（阶段五）。

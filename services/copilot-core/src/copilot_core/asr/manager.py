@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Any
 
 from copilot_protocol import make_asr_error, make_asr_result, make_asr_status
 
+from ..evaluation.latency import percentile
 from ..tickets import TicketIssuer
+from .glossary import Glossary
 from .provider import AsrError, AsrProvider, AsrResult
 from .state import AsrState, AsrStatusTracker
 from .stream import AsrStreamError, AsrStreamTracker
@@ -32,6 +36,10 @@ class AsrManager:
         stream_tracker: AsrStreamTracker | None = None,
         logger: Any = None,
         current_generation: Callable[[], int] | None = None,
+        glossary: Glossary | None = None,
+        max_retries: int = 2,
+        retry_backoff_seconds: float = 0.2,
+        max_revisions: int = 50,
     ) -> None:
         self._pipeline = pipeline
         self._tickets = tickets
@@ -50,6 +58,15 @@ class AsrManager:
         self._error_codes: dict[str, int] = {}
         self._by_source: dict[str, dict[str, int]] = {}
         self._current_generation = current_generation
+        self._glossary = glossary if glossary is not None else Glossary.default()
+        self._max_retries = max(0, max_retries)
+        self._retry_backoff = max(0.0, retry_backoff_seconds)
+        self._retries = 0
+        self._glossary_corrections = 0
+        self._glossary_terms: dict[str, int] = {}
+        self._revisions: deque[dict[str, Any]] = deque(maxlen=max(1, max_revisions))
+        self._final_latency_ms: deque[float] = deque(maxlen=200)
+        self._segment_started: dict[str, float] = {}
 
     @property
     def state(self) -> AsrState:
@@ -77,7 +94,20 @@ class AsrManager:
             "errors": self._errors,
             "errorCodes": dict(self._error_codes),
             "bySource": {key: dict(value) for key, value in self._by_source.items()},
+            "retries": self._retries,
+            "latencySamples": len(self._final_latency_ms),
+            "latencyP50Ms": round(percentile(list(self._final_latency_ms), 50), 1),
+            "latencyP95Ms": round(percentile(list(self._final_latency_ms), 95), 1),
+            "glossary": {
+                "corrections": self._glossary_corrections,
+                "terms": dict(self._glossary_terms),
+            },
         }
+
+    def revisions(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        """返回最近的转写修订记录（原始识别结果 + 修订结果），供受鉴权接口查看。"""
+        items = list(self._revisions)[-max(1, limit) :]
+        return [dict(item) for item in items]
 
     async def start(self) -> bool:
         """连接 Provider 并启动每来源消费者；失败进入 ERROR 并返回 False。"""
@@ -157,24 +187,43 @@ class AsrManager:
 
             if not self._active:
                 return
+            self._segment_started[segment.segment_id] = time.monotonic()
             await self._transcribe(segment)
 
     async def _transcribe(self, segment: SpeechSegment) -> None:
+        attempt = 0
+        emitted = False
         try:
-            async with asyncio.timeout(self._segment_timeout):
-                async for result in self._provider.transcribe(segment):
-                    if not self._active:
-                        return
-                    await self._accept(result, segment)
-        except TimeoutError:
-            await self._publish_error("asr_timeout", "asr transcription timed out", segment.segment_id)
-        except AsrError as error:
-            if self._active:
-                await self._publish_error(error.code, str(error), segment.segment_id, error.retryable)
-        except Exception as error:
-            if self._active:
-                await self._publish_error("asr_provider_error", str(error), segment.segment_id)
+            while True:
+                try:
+                    async with asyncio.timeout(self._segment_timeout):
+                        async for result in self._provider.transcribe(segment):
+                            if not self._active:
+                                return
+                            emitted = True
+                            await self._accept(result, segment)
+                    return
+                except TimeoutError:
+                    error = AsrError("asr_timeout", "asr transcription timed out", retryable=True)
+                except AsrError as caught:
+                    error = caught
+                except Exception as caught:  # Provider 非预期失败
+                    error = AsrError("asr_provider_error", str(caught), retryable=False)
+                if not self._active:
+                    return
+                # 只有可重试错误且该片段尚未产出任何结果时才重试，避免 revision 冲突与重复输出。
+                if error.retryable and not emitted and attempt < self._max_retries:
+                    attempt += 1
+                    self._retries += 1
+                    if self._retry_backoff > 0:
+                        await asyncio.sleep(self._retry_backoff * attempt)
+                    continue
+                code = error.code if isinstance(error, AsrError) else "asr_provider_error"
+                retryable = bool(getattr(error, "retryable", False))
+                await self._publish_error(code, str(error), segment.segment_id, retryable)
+                return
         finally:
+            self._segment_started.pop(segment.segment_id, None)
             release = getattr(self._pipeline, "release_segment", None)
             if release is not None:
                 release(segment)
@@ -196,6 +245,26 @@ class AsrManager:
             )
             return
 
+        final_text = result.text
+        if result.final:
+            glossary_result = self._glossary.normalize(result.text, confidence=result.confidence)
+            final_text = glossary_result.text
+            if glossary_result.changed:
+                self._glossary_corrections += 1
+                for term in glossary_result.terms:
+                    self._glossary_terms[term] = self._glossary_terms.get(term, 0) + 1
+                self._revisions.append(
+                    {
+                        "segmentId": result.segment_id,
+                        "source": result.source,
+                        "rawText": result.text,
+                        "text": final_text,
+                        "terms": list(glossary_result.terms),
+                        "confidence": result.confidence,
+                        "tsMs": int(time.time() * 1000),
+                    }
+                )
+
         try:
             if result.final:
                 self._streams.accept_final(
@@ -203,7 +272,7 @@ class AsrManager:
                     result.revision,
                     segment.start_ts_ns,
                     segment.end_ts_ns,
-                    result.text,
+                    final_text,
                 )
             else:
                 self._streams.accept_partial(
@@ -221,6 +290,9 @@ class AsrManager:
         if result.final:
             self._finals += 1
             stats["finals"] += 1
+            started = self._segment_started.get(result.segment_id)
+            if started is not None:
+                self._final_latency_ms.append(round((time.monotonic() - started) * 1000, 1))
         else:
             self._partials += 1
             stats["partials"] += 1
@@ -231,7 +303,7 @@ class AsrManager:
             start_ts_ns=segment.start_ts_ns,
             end_ts_ns=segment.end_ts_ns,
             revision=result.revision,
-            text=result.text,
+            text=final_text if result.final else result.text,
             confidence=result.confidence,
             provider=type(self._provider).__name__,
         )

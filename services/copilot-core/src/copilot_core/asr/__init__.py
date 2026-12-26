@@ -3,6 +3,7 @@
 from .aliyun import DashScopeParaformerProvider
 from .coordinator import AsrCoordinator
 from .deepgram import DeepgramProvider
+from .glossary import Correction, Glossary, GlossaryEntry, GlossaryResult
 from .manager import AsrManager
 from .provider import (
     AsrAuthError,
@@ -37,10 +38,14 @@ __all__ = [
     "AsrStreamTracker",
     "AsrUnavailable",
     "AsrViolation",
+    "Correction",
     "DashScopeParaformerProvider",
     "DeepgramProvider",
     "EnergyVad",
     "EnergyVadProvider",
+    "Glossary",
+    "GlossaryEntry",
+    "GlossaryResult",
     "MockAsrProvider",
     "Segmenter",
     "SpeechSegment",

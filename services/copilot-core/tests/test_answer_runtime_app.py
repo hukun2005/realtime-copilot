@@ -33,6 +33,7 @@ def final(text: str, *, segment: str = "seg_1", source: str = "loopback"):
 
 async def test_final_triggers_runtime_with_dedup(config, token, data_dir, monkeypatch) -> None:
     monkeypatch.delenv("RTC_ASR_PROVIDER", raising=False)
+    monkeypatch.delenv("RTC_QUESTION_SOURCES", raising=False)
     app: FastAPI = create_app(config, token=token, data_dir=data_dir, version="test")
     runtime = FakeRuntime()
     app.state.answer_runtime = runtime
@@ -46,8 +47,22 @@ async def test_final_triggers_runtime_with_dedup(config, token, data_dir, monkey
         await app.state.asr_events(final("什么是 Vue3？", segment="seg_2"))
         assert len(runtime.calls) == 2  # 重复问题但新 segment 允许
 
+        # 默认仅 loopback（面试官）触发；用户本人麦克风语音不触发回答。
         await app.state.asr_events(final("什么是 Vue3？", segment="seg_1", source="mic"))
-        assert len(runtime.calls) == 3  # 来源隔离
+        assert len(runtime.calls) == 2
+        assert app.state.detection.metrics()["questions"] == 1
+
+
+async def test_mic_can_be_enabled_explicitly(config, token, data_dir, monkeypatch) -> None:
+    monkeypatch.delenv("RTC_ASR_PROVIDER", raising=False)
+    monkeypatch.setenv("RTC_QUESTION_SOURCES", "loopback,mic")
+    app: FastAPI = create_app(config, token=token, data_dir=data_dir, version="test")
+    runtime = FakeRuntime()
+    app.state.answer_runtime = runtime
+
+    async with app.router.lifespan_context(app):
+        await app.state.asr_events(final("什么是 Vue3？", segment="seg_1", source="mic"))
+        assert len(runtime.calls) == 1
 
 
 def test_guard_rejects_invalid_and_dedups() -> None:
