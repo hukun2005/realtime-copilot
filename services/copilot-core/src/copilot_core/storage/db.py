@@ -172,6 +172,10 @@ MIGRATIONS: dict[int, tuple[str, ...]] = {
         )
         """,
     ),
+    7: (
+        # V2：用户手动编辑/确认过的项目标记为 user_confirmed，与简历原文区分来源。
+        "ALTER TABLE resume_projects ADD COLUMN user_confirmed INTEGER NOT NULL DEFAULT 0",
+    ),
 }
 
 SCHEMA_VERSION = max(MIGRATIONS)

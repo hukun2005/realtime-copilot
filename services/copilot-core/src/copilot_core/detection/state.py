@@ -65,6 +65,9 @@ class Question:
     parent_reason: str | None = None
     created_at: float = field(default_factory=time.monotonic)
     updated_at: float = field(default_factory=time.monotonic)
+    topic: str = "general"
+    topic_confidence: float = 0.0
+    language: str = "zh"
 
     def transition(self, target: QuestionState) -> None:
         if target not in ALLOWED[self.state]:
@@ -102,6 +105,9 @@ class QuestionStore:
             segment_id=detection.segment_id,
             parent_id=parent_id,
             parent_reason=parent_reason,
+            topic=detection.topic.value,
+            topic_confidence=detection.topic_confidence,
+            language=detection.language,
         )
         self._questions[question.id] = question
         if not follow_up:

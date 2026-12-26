@@ -130,7 +130,7 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 
 | 范围 | 命令 | 当前结果（2026-12-26 基线） |
 |---|---|---|
-| Python（协议 + Core + 音频 + 控制面 + ASR + 检测 + 回答 + 知识库/简历/GitHub） | `uv run pytest -q` | 545 passed, 3 skipped |
+| Python（协议 + Core + 音频 + 控制面 + ASR + 检测 + 回答 + 知识库/简历/GitHub） | `uv run pytest -q` | 579 passed, 3 skipped |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |

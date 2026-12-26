@@ -1,0 +1,19 @@
+{"id":"ans_001","category":"technical","question":"MySQL 索引为什么用 B+ 树？","expected":{"questionType":"technical","topic":"database","language":"zh","structure":"technical"}}
+{"id":"ans_002","category":"technical","question":"TCP 和 UDP 有什么区别？","expected":{"questionType":"technical","topic":"network","language":"zh","structure":"technical"}}
+{"id":"ans_003","category":"technical","question":"进程和线程有什么区别？","expected":{"questionType":"technical","topic":"operating_system","language":"zh","structure":"technical"}}
+{"id":"ans_004","category":"technical","question":"请解释 Vue3 响应式原理","expected":{"questionType":"technical","topic":"technical_knowledge","language":"zh","structure":"technical"}}
+{"id":"ans_005","category":"project","question":"你在 AI 智能进销存系统里负责什么？","expected":{"questionType":"project","topic":"project_experience","language":"zh","structure":"project","requiresProjectEvidence":true}}
+{"id":"ans_006","category":"project","question":"你项目的整体架构是怎样的？","expected":{"questionType":"project","topic":"project_architecture","language":"zh","structure":"project","requiresProjectEvidence":true}}
+{"id":"ans_007","category":"code","question":"手写一个防抖函数","expected":{"questionType":"technical","topic":"code_implementation","language":"zh","structure":"technical"}}
+{"id":"ans_008","category":"system_design","question":"如果让你设计一个秒杀系统，你会怎么做？","expected":{"questionType":"scenario","topic":"system_design","language":"zh","structure":"scenario"}}
+{"id":"ans_009","category":"algorithm","question":"动态规划的核心思想是什么？","expected":{"questionType":"technical","topic":"algorithm","language":"zh","structure":"technical"}}
+{"id":"ans_010","category":"hr","question":"你的职业规划是什么？","expected":{"questionType":"behavioral","topic":"hr","language":"zh","structure":"behavioral"}}
+{"id":"ans_011","category":"behavioral","question":"你遇到过最大的团队冲突是什么？","expected":{"questionType":"behavioral","topic":"behavioral","language":"zh","structure":"behavioral"}}
+{"id":"ans_012","category":"followup","question":"那如果 Redis 宕机呢？","parent":"你项目为什么选择 Redis？","expected":{"questionType":"follow_up","requiresParent":true}}
+{"id":"ans_013","category":"mixed","question":"Vue3 和 TypeScript 在项目里怎么配合使用的？","expected":{"questionType":"project","topic":"project_experience","language":"zh","requiresProjectEvidence":true}}
+{"id":"ans_014","category":"missing_evidence","question":"你在某某区块链项目里负责什么？","expected":{"questionType":"project","topic":"project_experience","language":"zh","requiresProjectEvidence":true}}
+{"id":"ans_015","category":"english","question":"What is the difference between TCP and UDP?","expected":{"questionType":"technical","topic":"network","language":"en"}}
+{"id":"ans_016","category":"long","question":"假设你要为一个日活百万的电商平台设计一个高并发的订单系统，需要考虑库存扣减、超时关单、幂等和消息队列，你会如何设计？","expected":{"questionType":"scenario","topic":"system_design","language":"zh","structure":"scenario"}}
+{"id":"ans_017","category":"ambiguous","question":"这个怎么理解？","expected":{"questionType":"general","topic":"general","language":"zh","keepOriginalText":true}}
+{"id":"ans_018","category":"resume_github_conflict","question":"项目里的前端状态管理为什么用 Vuex？","expected":{"questionType":"project","topic":"project_experience","language":"zh","requiresProvenanceSeparation":true}}
+{"id":"ans_019","category":"scenario","question":"如果线上 Redis 挂了怎么办？","expected":{"questionType":"scenario","topic":"database","language":"zh"}}

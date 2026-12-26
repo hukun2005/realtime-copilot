@@ -81,8 +81,9 @@ class QuestionEngine:
             if question is not None:
                 self.resolver.register(
                     source=entry.source,
-                    question_id=parent_id or question.id,
+                    question_id=question.id,
                     question_type=detection.question_type,
+                    has_parent=parent_id is not None,
                 )
             return question, detection
         except Exception as exc:

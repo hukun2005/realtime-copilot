@@ -20,7 +20,7 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| Python（协议 + Core） | `uv run pytest -q` | 545 passed, 3 skipped |
+| Python（协议 + Core） | `uv run pytest -q` | 579 passed, 3 skipped（V2 阶段二后） |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# 音频进程 | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
@@ -50,20 +50,20 @@
 | 阿里云 Paraformer 实时 ASR | TESTED（真实 API：TTS 音频 PASS，见 BUILD_LOG） | `asr/aliyun.py` | `test_aliyun_*.py` | 真人会议识别质量 NOT_MEASURED |
 | Deepgram Provider | TESTED（Mock/单测）；真实连接 BLOCKED（无 Key） | `asr/deepgram.py` | `test_deepgram_*.py` | — |
 | 转写装配 / 缓冲 / SQLite 持久化 | TESTED | `transcript/*` | `test_transcript_*.py` | 原始识别结果与修订历史未单独保存 |
-| 问题检测（规则/分类/追问/状态机） | TESTED | `detection/classifier.py`、`engine.py`、`followup.py`、`state.py` | `test_detection*.py` | 缺细粒度主题（系统设计/算法/数据库/网络/OS/HR）与英文问句识别；Review 修正后的 question_type 未应用；**双来源 ASR final 均触发检测（麦克风=用户本人回答也会触发）** |
-| 流式回答任务（generation/取消/抢占） | TESTED | `answering/answer_runtime.py`、`models.py`、`publisher.py` | `test_answer_runtime.py`、`test_publisher.py` | 已修复协议 payload；`_tasks`/`_question_requests` 未定期清理，长会话有增长风险；无回答超时控制 |
-| Review 门禁（DeepSeek 结构化 Review + 降级） | TESTED（Mock）；真实 Review 非流式 PASS | `answering/review.py`、`detection/llm.py` | `test_review_service.py`、`test_detection_review_answer.py` | 低置信度分类未回填 Review 结果 |
-| RAG 自动检索注入（项目证据/通用知识分离） | TESTED | `rag/context.py`、`answering/rag.py`、`knowledge/*` | `test_rag.py`、`test_rag_runtime.py` | FTS5 trigram 整句短语匹配，中文自然问句召回弱；无 hybrid/去重/置信度；追问上下文未注入 |
-| 个人知识模型（简历/项目/GitHub 证据 + 溯源 + 真实性约束） | IN_PROGRESS | `resume/*`、`codeintel/*`、`github/*` | `test_resume*.py`、`test_codeintel.py`、`test_github.py` | 简历/项目/GitHub 数据分散，未统一为带来源标记的个人资料模型；回答 Prompt 未区分「简历确认 / 代码推断 / 通用知识」 |
-| 回答风格与操作（简短/详细/风格切换/重新生成） | NOT_STARTED | — | — | 仅固定 `answer_style` 字符串字段 |
-| 回答质量检查（答非所问/编造经历/矛盾/过长/重复） | NOT_STARTED | — | — | 无 |
-| 回答控制 API（状态/取消/重新生成） | NOT_STARTED | — | — | 仅 WS 订阅；main 上无 HTTP API |
-| 知识库 FTS5 | TESTED | `knowledge/store.py`、`ingest.py` | `test_knowledge.py`、`test_knowledge_api.py` | 无 hybrid、无删除清理（删简历后知识块残留） |
-| 简历解析 PDF/DOCX + 项目提取 | TESTED | `resume/*` | `test_resume*.py` | 删除简历不清理上传文件与知识块（PII 残留） |
+| 问题检测（规则/分类/追问/状态机） | TESTED | `detection/classifier.py`、`engine.py`、`followup.py`、`state.py` | `test_detection*.py`、`test_answer_engine_v2.py` | V2 已补细粒度主题（系统设计/算法/数据库/网络/OS/代码实现/项目架构/HR/行为/英文问句）与语言判断、追问链（root→last）；**双来源 ASR final 仍均触发检测（PR3 修复：默认仅 loopback）** |
+| 流式回答任务（generation/取消/抢占） | TESTED | `answering/answer_runtime.py`、`models.py`、`publisher.py` | `test_answer_runtime.py`、`test_publisher.py`、`test_answer_engine_v2.py` | V2 已补：整体超时（`answer.failed code=timeout`）、会话历史/追问上下文注入、任务表自动清理、首 Token/取消延迟指标、旧答案覆盖计数恒 0；已修复协议 payload |
+| Review 门禁（DeepSeek 结构化 Review + 降级） | TESTED（Mock）；真实 Review 非流式 PASS | `answering/review.py`、`detection/llm.py` | `test_review_service.py`、`test_detection_review_answer.py` | V2 已补：confirmed/uncertain 且题型不同时回填 `question_type`，原始问题文本保留 |
+| RAG 自动检索注入（项目证据/通用知识分离） | TESTED | `rag/context.py`、`answering/rag.py`、`knowledge/*` | `test_rag.py`、`test_rag_runtime.py`、`test_answer_engine_v2.py` | V2 已补 Hybrid 检索（FTS5 + LIKE 召回 + 词覆盖/短语/BM25 重排）、去重、`score`/`confidence`、低相关过滤、`[简历]/[代码推断]` 来源前缀；**向量语义检索未做（本地无 embedding 服务）** |
+| 个人知识模型（简历/项目/GitHub 证据 + 溯源 + 真实性约束） | TESTED | `knowledge/profile.py`、`resume/*`、`github/*` | `test_answer_engine_v2.py`、`test_answer_v2_eval.py` | 四层来源：RESUME / USER_CONFIRMED（手动编辑或 `/confirm`）/ CODE_INFERRED / TECHNICAL；迁移 v7 增加 `resume_projects.user_confirmed`；Prompt 强制真实性约束与不可信资料声明；GitHub 分析仍仅静态符号（未接 API） |
+| 回答风格与操作（简短/详细/风格切换/重新生成） | TESTED | `detection/answer.py`、`answering/answer_runtime.py`、`app.py` | `test_answer_engine_v2.py`、`test_answer_api_v2.py` | 6 种预设：natural/concise/detailed/technical/plain/star；`regenerate` 支持切换风格并抢占旧任务；取消/状态/历史 API 已提供 |
+| 回答质量检查（答非所问/编造经历/矛盾/过长/重复） | TESTED | `answering/quality.py` | `test_answer_engine_v2.py`、`test_answer_v2_eval.py` | 确定性检查：empty/too_long/repetition/off_topic/unsupported_personal_claim/unverified_metric；高风险在答案末尾追加提示（流式 delta 与 completed 一致）；可选 `LlmQualityReviewer`（默认未装配）；「与证据矛盾」「明显技术错误」仅由可选 LLM 复核覆盖 |
+| 回答控制 API（状态/取消/重新生成/历史） | TESTED | `app.py` | `test_answer_api_v2.py` | `GET /api/answers`、`GET /api/answers/{id}`、`POST .../cancel`、`POST .../regenerate`；无运行时时 503；`GET /api/profile`、`POST /api/resume-projects/{id}/confirm` |
+| 知识库 FTS5 | TESTED | `knowledge/store.py`、`ingest.py` | `test_knowledge.py`、`test_knowledge_api.py`、`test_answer_engine_v2.py` | V2 增加 `search_hybrid` 与 `delete_by_projects`（删简历级联清理知识块）；`/api/knowledge/search` 仍为 FTS 精确检索，RAG 使用 hybrid |
+| 简历解析 PDF/DOCX + 项目提取 | TESTED | `resume/*` | `test_resume*.py`、`test_answer_api_v2.py` | 删除简历已级联清理上传文件（内容哈希命名）与项目知识块；无 LLM 抽取 |
 | GitHub 仓库读取 / 候选匹配 / 关联存储 | TESTED | `github/client.py`、`store.py` | `test_github.py` | 无 Core API、无分析触发、未写入知识库（PR #36 已过期） |
 | 代码分析（Tree 扫描/敏感排除/静态符号/证据报告） | TESTED | `codeintel/*` | `test_codeintel.py` | 无 API 触发、未接入知识库；分析仅为静态符号 |
-| 评测：CER/WER、检测标注集、延迟统计 | TESTED | `evaluation/*`、`evaluation/dataset` | `test_eval_*.py` | 缺技术术语准确率、Partial 稳定性、回答质量评测集 |
-| SQLite 迁移 v1–v6 | TESTED | `storage/db.py` | `test_storage.py` | — |
+| 评测：CER/WER、检测标注集、延迟统计 | TESTED | `evaluation/*`、`evaluation/dataset` | `test_eval_*.py`、`test_answer_v2_eval.py` | V2 新增 `answer_v2.jsonl`（19 条，覆盖技术/项目/追问/缺证据/简历与 GitHub 不一致/混合/长问题/模糊/HR/行为/系统设计/算法/英文/代码）；缺技术术语准确率、Partial 稳定性 |
+| SQLite 迁移 v1–v7 | TESTED | `storage/db.py` | `test_storage.py` | v7：`resume_projects.user_confirmed` |
 | 日志脱敏 / 运行文件加固 | TESTED | `logging_setup.py`、`security.py` | `test_logging.py`、`test_security.py` | — |
 
 ### 3.3 音频进程（services/audio-capture，C#）
@@ -109,11 +109,11 @@
 
 ## 5. 已知未完成事项（V2.0 待办）
 
-1. 回答引擎 V2：问题细分类、个人资料模型与证据溯源、追问上下文继承、回答风格与重新生成、质量检查与真实性约束。
-2. 双来源问题检测策略：默认仅 loopback（面试官）触发回答，避免用户本人麦克风语音误触发。
-3. ASR：技术术语表、重试/超时/成本延迟统计、Partial 稳定性与术语准确率评测。
-4. RAG：Hybrid 检索、去重、置信度、过滤低相关结果。
-5. GitHub 分析 API 与知识库写入（代码事实 / 模型推断 / 待用户确认分离）。
-6. 桌面悬浮窗与快捷键、隐私保护；API Key 安全存储。
-7. 性能基准（首 Token P50/P95、取消延迟、旧答案覆盖 0 次）与安全数据治理（简历删除清理）。
+1. ~~回答引擎 V2：问题细分类、个人资料模型与证据溯源、追问上下文继承、回答风格与重新生成、质量检查与真实性约束~~（阶段二已交付并 TESTED；真实 LLM 效果仍 BLOCKED）。
+2. 双来源问题检测策略：默认仅 loopback（面试官）触发回答，避免用户本人麦克风语音误触发（阶段三）。
+3. ASR：技术术语表、重试/超时/成本延迟统计、Partial 稳定性与术语准确率评测（阶段三）。
+4. ~~RAG：Hybrid 检索、去重、置信度、过滤低相关结果~~（已交付）；向量语义检索未做。
+5. GitHub 分析 API 与知识库写入（代码事实 / 模型推断 / 待用户确认分离）——个人资料模型已区分 CODE_INFERRED，但 GitHub 分析仍未接 API/知识库写入（阶段四）。
+6. 桌面悬浮窗与快捷键、隐私保护；API Key 安全存储（阶段五）。
+7. 性能基准（首 Token P50/P95、取消延迟、旧答案覆盖 0 次）与安全数据治理（简历删除清理已交付；基准报告/导出/自动清理待做）。
 8. 真实环境验收清单执行（需 Key 与实机条件，当前 BLOCKED）。

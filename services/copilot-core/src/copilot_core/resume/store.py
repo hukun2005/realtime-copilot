@@ -112,7 +112,7 @@ class ResumeStore:
             """
             UPDATE resume_projects SET project_name=?, description=?, role=?, tech_stack=?,
                 start_date=?, end_date=?, achievements=?, github_urls=?, confidence=?, source_location=?,
-                updated_at=?
+                user_confirmed=1, updated_at=?
             WHERE id=?
             """,
             (
@@ -130,6 +130,19 @@ class ResumeStore:
                 project_id,
             ),
         )
+        row = self._connection.execute(
+            "SELECT * FROM resume_projects WHERE id = ?", (project_id,)
+        ).fetchone()
+        return _project(row) if row is not None else None
+
+    def confirm_project(self, project_id: str) -> ResumeProject | None:
+        """标记项目已由用户确认；不存在返回 None。"""
+        cursor = self._connection.execute(
+            "UPDATE resume_projects SET user_confirmed=1, updated_at=? WHERE id=?",
+            (_now_ms(), project_id),
+        )
+        if cursor.rowcount == 0:
+            return None
         row = self._connection.execute(
             "SELECT * FROM resume_projects WHERE id = ?", (project_id,)
         ).fetchone()
@@ -166,6 +179,7 @@ def _resume(row: sqlite3.Row, projects: list[ResumeProject]) -> Resume:
 
 
 def _project(row: sqlite3.Row) -> ResumeProject:
+    keys = row.keys()
     return ResumeProject(
         id=row["id"],
         resume_id=row["resume_id"],
@@ -179,6 +193,7 @@ def _project(row: sqlite3.Row) -> ResumeProject:
         github_urls=json.loads(row["github_urls"]),
         confidence=row["confidence"],
         source_location=row["source_location"],
+        user_confirmed=bool(row["user_confirmed"]) if "user_confirmed" in keys else False,
     )
 
 

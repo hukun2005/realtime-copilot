@@ -1,15 +1,19 @@
 """P4 问题检测。"""
 
 from .answer import (
+    ANSWER_STYLES,
+    DEFAULT_ANSWER_STYLE,
     AnswerContext,
     AnswerProvider,
     AnswerResult,
+    AnswerStyle,
     UnavailableAnswerProvider,
     answer_question,
     build_answer_context,
     build_answer_messages,
+    resolve_style,
 )
-from .classifier import Detection, QuestionType, detect_question
+from .classifier import Detection, QuestionTopic, QuestionType, detect_language, detect_question
 from .engine import QuestionEngine
 from .followup import FollowUpResolver
 from .llm import (
@@ -31,9 +35,12 @@ from .streaming import AnswerTaskManager, StreamingAnswerProvider
 from .transcript import TranscriptEntry, TranscriptLog
 
 __all__ = [
+    "ANSWER_STYLES",
+    "DEFAULT_ANSWER_STYLE",
     "AnswerContext",
     "AnswerProvider",
     "AnswerResult",
+    "AnswerStyle",
     "AnswerTaskManager",
     "DeepSeekAnswerProvider",
     "DeepSeekClient",
@@ -49,6 +56,7 @@ __all__ = [
     "QuestionReviewer",
     "QuestionState",
     "QuestionStore",
+    "QuestionTopic",
     "QuestionType",
     "ReviewDecision",
     "StreamingAnswerProvider",
@@ -59,6 +67,8 @@ __all__ = [
     "apply_review",
     "build_answer_context",
     "build_answer_messages",
+    "detect_language",
     "detect_question",
     "parse_review",
+    "resolve_style",
 ]

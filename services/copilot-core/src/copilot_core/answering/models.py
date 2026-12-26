@@ -33,6 +33,10 @@ class AnswerTask:
     started_at: float | None = None
     finished_at: float | None = None
     error: str | None = None
+    answer_style: str | None = None
+    parent_request_id: str | None = None
+    quality: dict[str, object] | None = None
+    first_token_ms: float | None = None
 
     def next_sequence(self) -> int:
         self.sequence += 1
