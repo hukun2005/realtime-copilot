@@ -94,6 +94,18 @@ export type SessionId = string
 export type QuestionId = string
 export type AnswerQuestionType =
   'technical' | 'project' | 'behavioral' | 'scenario' | 'follow_up' | 'general' | 'statement'
+export type AnswerRisk = 'safe' | 'reviewing' | 'unsupported' | 'failed'
+/**
+ * @maxItems 6
+ */
+export type AnswerRiskReasons =
+  | []
+  | [string]
+  | [string, string]
+  | [string, string, string]
+  | [string, string, string, string]
+  | [string, string, string, string, string]
+  | [string, string, string, string, string, string]
 
 export interface HelloEvent {
   v: 1
@@ -350,6 +362,7 @@ export interface AnswerStartedPayload {
   question: string
   questionType: AnswerQuestionType
   status: 'running'
+  risk?: AnswerRisk
 }
 export interface AnswerDeltaEvent {
   v: 1
@@ -365,6 +378,8 @@ export interface AnswerDeltaEvent {
 }
 export interface AnswerDeltaPayload {
   delta: string
+  risk?: AnswerRisk
+  riskReasons?: AnswerRiskReasons
 }
 export interface AnswerCompletedEvent {
   v: 1
@@ -382,6 +397,8 @@ export interface AnswerCompletedPayload {
   answer: string
   finishReason: string
   usage: AnswerUsage | null
+  risk?: AnswerRisk
+  riskReasons?: AnswerRiskReasons
 }
 export interface AnswerUsage {
   promptTokens: number | null
@@ -418,6 +435,8 @@ export interface AnswerFailedPayload {
   code: string
   message: string
   retryable: boolean
+  risk?: AnswerRisk
+  riskReasons?: AnswerRiskReasons
 }
 export interface AnswerSubscribeEvent {
   v: 1

@@ -565,6 +565,22 @@ class AnswerUsage(BaseModel):
     completion_tokens: Annotated[int | None, Field(alias='completionTokens', ge=0)]
 
 
+class AnswerRisk(RootModel[Literal['safe', 'reviewing', 'unsupported', 'failed']]):
+    root: Annotated[
+        Literal['safe', 'reviewing', 'unsupported', 'failed'], Field(title='AnswerRisk')
+    ]
+
+
+class AnswerRiskReason(RootModel[str]):
+    root: Annotated[str, Field(max_length=160)]
+
+
+class AnswerRiskReasons(RootModel[list[AnswerRiskReason]]):
+    root: Annotated[
+        list[AnswerRiskReason], Field(max_length=6, title='AnswerRiskReasons')
+    ]
+
+
 class AnswerStartedPayload(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -573,6 +589,7 @@ class AnswerStartedPayload(BaseModel):
     question: Annotated[str, Field(max_length=4000)]
     question_type: Annotated[AnswerQuestionType, Field(alias='questionType')]
     status: Literal['running']
+    risk: AnswerRisk | None = None
 
 
 class AnswerDeltaPayload(BaseModel):
@@ -581,6 +598,8 @@ class AnswerDeltaPayload(BaseModel):
         populate_by_name=True,
     )
     delta: Annotated[str, Field(max_length=8000)]
+    risk: AnswerRisk | None = None
+    risk_reasons: Annotated[AnswerRiskReasons | None, Field(alias='riskReasons')] = None
 
 
 class AnswerCompletedPayload(BaseModel):
@@ -591,6 +610,8 @@ class AnswerCompletedPayload(BaseModel):
     answer: str
     finish_reason: Annotated[str, Field(alias='finishReason', max_length=64)]
     usage: AnswerUsage | None
+    risk: AnswerRisk | None = None
+    risk_reasons: Annotated[AnswerRiskReasons | None, Field(alias='riskReasons')] = None
 
 
 class AnswerCancelledPayload(BaseModel):
@@ -616,6 +637,8 @@ class AnswerFailedPayload(BaseModel):
     code: Annotated[str, Field(max_length=64)]
     message: Annotated[str, Field(max_length=500)]
     retryable: bool
+    risk: AnswerRisk | None = None
+    risk_reasons: Annotated[AnswerRiskReasons | None, Field(alias='riskReasons')] = None
 
 
 class AnswerStartedEvent(BaseModel):

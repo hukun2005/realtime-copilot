@@ -1244,6 +1244,25 @@
         }
       }
     },
+    "AnswerRisk": {
+      "title": "AnswerRisk",
+      "type": "string",
+      "enum": [
+        "safe",
+        "reviewing",
+        "unsupported",
+        "failed"
+      ]
+    },
+    "AnswerRiskReasons": {
+      "title": "AnswerRiskReasons",
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "string",
+        "maxLength": 160
+      }
+    },
     "AnswerStartedPayload": {
       "title": "AnswerStartedPayload",
       "type": "object",
@@ -1263,6 +1282,9 @@
         },
         "status": {
           "const": "running"
+        },
+        "risk": {
+          "$ref": "#/$defs/AnswerRisk"
         }
       }
     },
@@ -1277,6 +1299,12 @@
         "delta": {
           "type": "string",
           "maxLength": 8000
+        },
+        "risk": {
+          "$ref": "#/$defs/AnswerRisk"
+        },
+        "riskReasons": {
+          "$ref": "#/$defs/AnswerRiskReasons"
         }
       }
     },
@@ -1306,6 +1334,12 @@
               "type": "null"
             }
           ]
+        },
+        "risk": {
+          "$ref": "#/$defs/AnswerRisk"
+        },
+        "riskReasons": {
+          "$ref": "#/$defs/AnswerRiskReasons"
         }
       }
     },
@@ -1350,6 +1384,12 @@
         },
         "retryable": {
           "type": "boolean"
+        },
+        "risk": {
+          "$ref": "#/$defs/AnswerRisk"
+        },
+        "riskReasons": {
+          "$ref": "#/$defs/AnswerRiskReasons"
         }
       }
     },

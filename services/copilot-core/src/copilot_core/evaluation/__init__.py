@@ -16,6 +16,7 @@ from .metrics import (
     term_accuracy,
     wer_units,
 )
+from .truthfulness import TruthfulnessMetrics, evaluate_truthfulness
 
 __all__ = [
     "AggregateScore",
@@ -24,9 +25,11 @@ __all__ = [
     "PartialStability",
     "SampleScore",
     "TermAccuracy",
+    "TruthfulnessMetrics",
     "aggregate",
     "cer_units",
     "edit_counts",
+    "evaluate_truthfulness",
     "normalize_text",
     "partial_stability",
     "percentile",

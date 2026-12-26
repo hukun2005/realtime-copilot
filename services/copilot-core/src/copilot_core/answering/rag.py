@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 
 from ..detection import AnswerContext, Question, QuestionType
 from ..knowledge import PROVENANCE_LABEL, KnowledgeStore, PersonalProfile, Provenance, query_terms
 from ..rag import build_rag_context
+from .truthfulness import evaluate_gate
 
 
 class RagContextBuilder:
@@ -50,7 +52,7 @@ class RagContextBuilder:
                     if rag.project_evidence or rag.technical_knowledge:
                         break
         except Exception:
-            return AnswerContext(
+            failed = AnswerContext(
                 question_id=base.question_id,
                 question_text=base.question_text,
                 question_type=base.question_type,
@@ -58,6 +60,12 @@ class RagContextBuilder:
                 language=base.language,
                 answer_style_key=base.answer_style_key,
                 missing=("rag_failed",),
+            )
+            gate = evaluate_gate(failed)
+            return dataclasses.replace(
+                failed,
+                personal_experience=gate.personal,
+                evidence_level=gate.level.value,
             )
 
         evidence = list(rag.project_evidence)
@@ -99,7 +107,7 @@ class RagContextBuilder:
         if _needs_profile(question) and not evidence and "project_evidence" not in missing:
             missing.append("project_evidence")
 
-        return AnswerContext(
+        context = AnswerContext(
             question_id=base.question_id,
             question_text=base.question_text,
             question_type=base.question_type,
@@ -113,6 +121,12 @@ class RagContextBuilder:
             citations=tuple(rag.citations),
             evidence_provenance=tuple(provenance),
             missing=tuple(dict.fromkeys(missing)),
+        )
+        gate = evaluate_gate(context)
+        return dataclasses.replace(
+            context,
+            personal_experience=gate.personal,
+            evidence_level=gate.level.value,
         )
 
     def _load_profile(self) -> PersonalProfile | None:

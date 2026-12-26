@@ -28,6 +28,9 @@ export interface OverlayQuestionView {
   answer: string
   finishReason: string | null
   errorCode: string | null
+  /** V2.1 流式风险状态：safe | reviewing | unsupported | failed */
+  risk: string
+  riskReasons: string[]
 }
 
 export interface OverlayView {
@@ -155,6 +158,8 @@ export class OverlayState {
         answer: '',
         finishReason: null,
         errorCode: null,
+        risk: 'reviewing',
+        riskReasons: [],
       }
       this.questions.set(event.requestId, view)
       this.order = [event.requestId, ...this.order.filter((id) => id !== event.requestId)]
@@ -163,6 +168,8 @@ export class OverlayState {
     }
     view.generation = event.generation
     view.questionId = event.questionId
+    const risk = readRisk(payload.risk)
+    const riskReasons = readReasons(payload.riskReasons)
 
     switch (event.type) {
       case 'answer.started': {
@@ -179,6 +186,9 @@ export class OverlayState {
         view.answer = ''
         view.finishReason = null
         view.errorCode = null
+        // 尚未完成真实性检查前不能标记 safe；缺省为 reviewing
+        view.risk = risk ?? 'reviewing'
+        view.riskReasons = riskReasons
         this.currentId = event.requestId
         this.notice = null
         return true
@@ -186,12 +196,16 @@ export class OverlayState {
       case 'answer.delta': {
         if (view.state === 'idle') view.state = 'running'
         view.answer += String(payload.delta ?? '')
+        if (risk) view.risk = risk
+        if (riskReasons.length > 0) view.riskReasons = riskReasons
         return true
       }
       case 'answer.completed': {
         view.answer = String(payload.answer ?? view.answer)
         view.finishReason = String(payload.finishReason ?? 'stop')
         view.state = 'completed'
+        if (risk) view.risk = risk
+        view.riskReasons = riskReasons
         return true
       }
       case 'answer.cancelled': {
@@ -202,6 +216,8 @@ export class OverlayState {
       case 'answer.failed': {
         view.state = 'failed'
         view.errorCode = String(payload.code ?? 'failed')
+        view.risk = risk ?? 'failed'
+        view.riskReasons = riskReasons
         this.notice = `生成失败：${view.errorCode}`
         return true
       }
@@ -271,4 +287,18 @@ export class OverlayState {
       contentProtection: this.contentProtection,
     }
   }
+}
+
+const RISK_VALUES = new Set(['safe', 'reviewing', 'unsupported', 'failed'])
+
+function readRisk(value: unknown): string | null {
+  return typeof value === 'string' && RISK_VALUES.has(value) ? value : null
+}
+
+function readReasons(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.length > 0)
+    .slice(0, 6)
+    .map((item) => item.slice(0, 160))
 }

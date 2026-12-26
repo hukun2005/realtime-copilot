@@ -152,6 +152,45 @@ describe('OverlayState', () => {
   })
 })
 
+describe('OverlayState risk state (V2.1)', () => {
+  it('never defaults a started answer to safe and tracks risk updates', () => {
+    const state = new OverlayState()
+    state.applyAnswer(answerEvent('answer.started', { question: '你在项目里负责什么？', questionType: 'project' }))
+    expect(state.snapshot().current?.risk).toBe('reviewing')
+    expect(state.snapshot().current?.riskReasons).toEqual([])
+
+    state.applyAnswer(
+      answerEvent(
+        'answer.delta',
+        { delta: '我负责后端开发。', risk: 'unsupported', riskReasons: ['no_evidence_personal_claim: 缺少证据'] },
+        { sequence: 2 },
+      ),
+    )
+    let view = state.snapshot()
+    expect(view.current?.risk).toBe('unsupported')
+    expect(view.current?.riskReasons).toEqual(['no_evidence_personal_claim: 缺少证据'])
+
+    state.applyAnswer(
+      answerEvent(
+        'answer.completed',
+        { answer: '我负责后端开发。', finishReason: 'stop', usage: null, risk: 'unsupported', riskReasons: ['no_evidence_personal_claim: 缺少证据'] },
+        { sequence: 3 },
+      ),
+    )
+    view = state.snapshot()
+    expect(view.current?.risk).toBe('unsupported')
+    expect(view.current?.riskReasons).toHaveLength(1)
+  })
+
+  it('marks failed answers with failed risk and ignores invalid risk values', () => {
+    const state = new OverlayState()
+    state.applyAnswer(answerEvent('answer.started', { question: '什么是闭包？', questionType: 'technical', risk: 'weird' }))
+    expect(state.snapshot().current?.risk).toBe('reviewing')
+    state.applyAnswer(answerEvent('answer.failed', { code: 'timeout', message: 'timeout', retryable: true, risk: 'failed' }))
+    expect(state.snapshot().current?.risk).toBe('failed')
+  })
+})
+
 describe('OverlayState memory governance (V2.1)', () => {
   function pushQuestions(state: OverlayState, count: number, sessionId = 'sess_mem'): void {
     for (let index = 0; index < count; index += 1) {
