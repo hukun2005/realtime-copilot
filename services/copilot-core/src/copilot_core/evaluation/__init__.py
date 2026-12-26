@@ -24,6 +24,16 @@ from .metrics import (
     term_accuracy,
     wer_units,
 )
+from .rag import (
+    RagCase,
+    RagCaseResult,
+    RagEvalReport,
+    evaluate_rag,
+    evaluate_store_rag,
+    load_rag_cases,
+    load_rag_corpus,
+    retrieve_chunk_ids,
+)
 from .truthfulness import TruthfulnessMetrics, evaluate_truthfulness
 
 __all__ = [
@@ -34,6 +44,9 @@ __all__ = [
     "NumericAccuracy",
     "PartialStability",
     "ProviderEvalReport",
+    "RagCase",
+    "RagCaseResult",
+    "RagEvalReport",
     "SampleScore",
     "TermAccuracy",
     "TruthfulnessMetrics",
@@ -42,13 +55,18 @@ __all__ = [
     "compare_providers",
     "edit_counts",
     "evaluate_asr_provider",
+    "evaluate_rag",
+    "evaluate_store_rag",
     "evaluate_truthfulness",
     "final_stability",
+    "load_rag_cases",
+    "load_rag_corpus",
     "normalize_text",
     "numeric_accuracy",
     "numeric_tokens",
     "partial_stability",
     "percentile",
+    "retrieve_chunk_ids",
     "score_sample",
     "summarize",
     "term_accuracy",

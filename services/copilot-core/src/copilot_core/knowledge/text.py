@@ -47,10 +47,25 @@ def query_terms(text: str, *, max_terms: int = 24) -> list[str]:
         if len(token) >= 2 and not token.isdigit():
             add(token)
     for run in _CJK.findall(lowered):
+        # V2.1：标记停用词在句子中的位置，跳过跨停用词边界的噪声二元组（如“为什/么项/目使/得了”）。
+        masked = [False] * len(run)
+        for stop in STOPWORDS:
+            if not stop or not _CJK.fullmatch(stop):
+                continue
+            start = 0
+            while True:
+                index = run.find(stop, start)
+                if index < 0:
+                    break
+                for position in range(index, index + len(stop)):
+                    masked[position] = True
+                start = index + 1
         if len(run) <= 4 and run not in STOPWORDS:
             add(run)
         if len(run) >= 2:
             for index in range(len(run) - 1):
+                if masked[index] or masked[index + 1]:
+                    continue
                 add(run[index : index + 2])
         if len(terms) >= max_terms:
             break
