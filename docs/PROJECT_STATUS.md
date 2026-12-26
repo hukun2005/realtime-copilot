@@ -1,7 +1,8 @@
 # RealTime Copilot 项目状态（唯一事实入口）
 
-> 更新：2026-12-26（V2.0 升级阶段一审计后重新核对源码、测试与基线运行结果）。
+> 更新：2026-12-26（V2.0 升级阶段一至阶段九核对；阶段六分支：性能基线 / 数据治理 / 端到端 Mock 集成）。
 > 本文件是功能完成度的统一入口；README / TEST_PLAN / IMPLEMENTATION_PLAN 中的状态以本文件为准。
+> 配套文档：[AUDIT_V2.md](AUDIT_V2.md)（审计）、[PERFORMANCE.md](PERFORMANCE.md)（性能基线）、[ACCEPTANCE_V2.md](ACCEPTANCE_V2.md)（Windows 实机验收清单）。
 
 ## 1. 状态定义
 
@@ -20,11 +21,11 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| Python（协议 + Core） | `uv run pytest -q` | 596 passed, 3 skipped（V2 阶段四后） |
+| Python（协议 + Core） | `uv run pytest -q` | 603 passed, 3 skipped（V2 阶段六后） |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# 音频进程 | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
-| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 15 passed |
+| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 33 passed（PR #53 分支，含悬浮窗 14 个新测试）；主链为 15 passed |
 | 类型检查 | `pnpm -r --if-present run typecheck` | 通过 |
 
 ## 3. 功能状态清单
@@ -66,6 +67,11 @@
 | 评测：CER/WER、检测标注集、延迟统计 | TESTED | `evaluation/*`、`evaluation/dataset` | `test_eval_*.py`、`test_answer_v2_eval.py`、`test_asr_v2.py` | V2 新增 `answer_v2.jsonl`（19 条，覆盖技术/项目/追问/缺证据/简历与 GitHub 不一致/混合/长问题/模糊/HR/行为/系统设计/算法/英文/代码）、`term_accuracy`（技术术语识别准确率）、`partial_stability`（Partial 稳定性）；真实会议语料评测仍 BLOCKED |
 | SQLite 迁移 v1–v7 | TESTED | `storage/db.py` | `test_storage.py` | v7：`resume_projects.user_confirmed` |
 | 日志脱敏 / 运行文件加固 | TESTED | `logging_setup.py`、`security.py` | `test_logging.py`、`test_security.py` | — |
+| 用户数据导出与一键清空（数据治理） | TESTED | `app.py`（`GET /api/data/export`、`DELETE /api/data?confirm=true`） | `test_data_governance.py` | 导出简历/知识库/仓库/转写历史/个人资料，不含任何密钥；清空需显式确认且清理上传文件；保留 `settings` 与 schema 元数据。桌面 UI 入口未做；自动清理策略未做 |
+| 端到端 Mock 集成（ASR final → 回答事件） | TESTED | `app.py`、`answering/*`、`knowledge/*` | `test_e2e_mock_pipeline.py` | 覆盖 ASR final → 转写落库 → 问题识别 → Review → 个人资料/RAG Prompt 注入 → Mock DeepSeek SSE → 协议事件 → 订阅端终态；真实 ASR/LLM BLOCKED |
+| 性能基线与竞态（首 Token / 取消 / 抢占 / 回收） | TESTED（本地 FakeProvider） | `answering/answer_runtime.py`、`tests/test_performance_baseline.py` | `test_performance_baseline.py` | 本地基线：首 Token P50 15.0 ms / P95 16.0 ms、取消 P95 0.2 ms、旧答案覆盖 0 次、cleanup 回收生效；真实 LLM/ASR/Electron 延迟 BLOCKED（见 `docs/PERFORMANCE.md`） |
+| 问题状态机与回答流程联动 | TESTED | `answering/answer_runtime.py` | `test_answer_runtime.py`、`test_performance_baseline.py` | 回答开始推进 `confirmed→answering`、完成 `answered`、取消 `cancelled`、失败/超时 `failed`、Review 拒绝 `ignored`；已被检测层标 `superseded` 的问题不强行改写 |
+| 无活跃会话时的答案事件 sessionId | TESTED | `app.py` | `test_e2e_mock_pipeline.py`、`test_answer_runtime_app.py` | **已修复**：回退会话 id 由 `standalone` 改为符合协议模式 `^sess_[A-Za-z0-9_-]{8,64}$` 的 `sess_standalone`，避免无会话时答案事件协议校验失败 |
 
 ### 3.3 音频进程（services/audio-capture，C#）
 
@@ -84,23 +90,26 @@
 | 答案事件 store（纯状态机） | TESTED | `src/renderer/services/answer-store.ts` | `answer-store.test.ts` | 未接入主进程 WS 订阅（PR #48 待合并） |
 | 简历管理页面 | TESTED（最小 UI） | `src/renderer/App.vue` | 无组件测试 | 上传/激活/删除/编辑项目 |
 | GitHub / 代码分析 / 知识库 / 设置页面 | NOT_STARTED | 占位 | — | — |
-| 桌面悬浮窗（四区布局、置顶、透明度、字号、内容保护） | NOT_STARTED | — | — | — |
-| 全局快捷键（显隐/暂停/风格/重新生成/取消，可自定义） | NOT_STARTED | — | — | — |
-| 屏幕共享窗口保护 | NOT_STARTED | — | — | 需实机验证（BLOCKED） |
-| API Key 安全存储（safeStorage/DPAPI） | NOT_STARTED | — | — | 当前仅 Core 从环境变量读取 `DEEPSEEK_API_KEY` |
+| 桌面悬浮窗（四区布局、置顶、透明度、字号、内容保护、回答操作/历史/风格） | TESTED（逻辑，PR #53 分支，未合并）；Electron 实机 BLOCKED | `src/renderer/Overlay.vue`、`overlay-state.ts`、`src/main/overlay-settings.ts`、`src/main/main.ts` | `overlay-state.test.ts`、`overlay-settings.test.ts`（PR #53） | 无边框置顶 `showInactive` 不抢焦点；操作：采集/重新生成/简短/详细/取消/风格/历史；设置持久化到 `userData/overlay-settings.json` |
+| 全局快捷键（显隐/暂停/风格/重新生成/取消/简短/详细，可自定义） | TESTED（逻辑，PR #53 分支，未合并）；实机冲突 BLOCKED | `src/main/shortcut-registry.ts`、`src/shared/overlay.ts` | `shortcut-registry.test.ts`、`overlay-settings.test.ts`（PR #53） | 默认 `Ctrl+Alt+O/P/X/R/S/[/]`；冲突记录并在界面提示；主窗口「设置」页可编辑保存 |
+| 屏幕共享窗口保护 | IMPLEMENTED（`setContentProtection` 开关，PR #53 分支）；兼容性 BLOCKED | `src/main/main.ts`、`src/renderer/App.vue` | 无自动化（依赖 Electron/OS） | Windows 使用 `SetWindowDisplayAffinity`，不同会议软件兼容性需实机逐个记录；不得宣称全部有效 |
+| API Key 安全存储（safeStorage/DPAPI） | NOT_STARTED | — | — | 当前仅 Core 从环境变量读取 `DEEPSEEK_API_KEY`；设置页密钥管理未做 |
 
 ### 3.5 工程与 CI
 
 | 功能 | 状态 | 备注 |
 |---|---|---|
 | GitHub Actions 四作业 CI（python / dotnet / node / windows-e2e） | TESTED | `.github/workflows/ci.yml`；协议生成一致性检查 `git diff --exit-code` |
-| 未合并 PR | 记录 | #48 `feature/p54-desktop-realtime-closure`（CLEAN/MERGEABLE，桌面答案事件+采集生命周期+DeepSeek 诊断+Mock E2E，未合并）；#36 `feature/ri-6b-github-api`（基于旧 main，diff 显示会回退 3308 行，已过期，不可直接合并） |
+| 未合并 PR | 记录 | #48 `feature/p54-desktop-realtime-closure`（CLEAN/MERGEABLE，桌面答案事件+采集生命周期+DeepSeek 诊断+Mock E2E）；#49 `feature/v2-phase1-audit`（审计/状态文档/协议修复）；#50 `feature/v2-phase2-answer-engine`（回答引擎 V2）；#51 `feature/v2-phase3-asr-interview`（ASR 优化）；#52 `feature/v2-phase4-github-rag`（GitHub 分析+知识库）；#53 `feature/v2-phase5-desktop-overlay`（桌面悬浮窗，base 为 #48 分支）；阶段六 PR：`feature/v2-phase6-perf-security-e2e`（性能基线/数据治理/端到端集成/验收清单）；#36 `feature/ri-6b-github-api`（基于旧 main，已过期，不可直接合并）。**均未授权合并** |
 
 ## 4. 真实环境验证情况（本次升级）
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
 | Python / C# / TS / Vue 自动化测试 | PASS | 见第 2 节 |
+| 本地性能基线（FakeProvider：首 Token / 取消 / 抢占 / 回收） | PASS | `docs/PERFORMANCE.md`：首 Token P50 15.0 ms / P95 16.0 ms、取消 P95 0.2 ms、旧答案覆盖 0 次 |
+| 真实 DeepSeek 首 Token / 完整回答延迟 | BLOCKED | 无 `DEEPSEEK_API_KEY`；本地 FakeProvider 基线不代表真实网络延迟 |
+| 悬浮窗首屏 / UI 展示延迟、Electron 实机 | BLOCKED | 未在本次环境执行 GUI 实机计时 |
 | 真实 DeepSeek API 流式问答 | BLOCKED | 当前环境未配置 `DEEPSEEK_API_KEY`，禁止提交密钥；Mock SSE 测试通过 |
 | 真实 ASR（阿里云 / Deepgram） | BLOCKED | 未配置 Key；历史记录仅有 TTS 音频评测，非真人会议 |
 | 真人双讲 / 真实面试录音评测 | BLOCKED | 需要用户提供匿名化真实语料；不得上传真实面试录音到第三方 |
@@ -115,6 +124,7 @@
 3. ASR 术语表/重试/延迟统计/Partial 稳定性与术语准确率已交付；剩余：ASR 成本（token/计费）统计、真实会议录音评测与 30 分钟稳定性（BLOCKED）。
 4. ~~RAG：Hybrid 检索、去重、置信度、过滤低相关结果~~（已交付）；向量语义检索未做。
 5. ~~GitHub 分析 API 与知识库写入（代码事实 / 模型推断 / 待用户确认分离）~~（阶段四已交付并 TESTED；真实 GitHub 网络调用与 LLM 语义分析未做）。
-6. 桌面悬浮窗与快捷键、隐私保护；API Key 安全存储（阶段五）。
-7. 性能基准（首 Token P50/P95、取消延迟、旧答案覆盖 0 次）与安全数据治理（简历删除清理已交付；基准报告/导出/自动清理待做）。
-8. 真实环境验收清单执行（需 Key 与实机条件，当前 BLOCKED）。
+6. ~~桌面悬浮窗与快捷键、隐私保护~~（阶段五 PR #53：四区布局/置顶/透明度/字号/内容保护开关/自定义快捷键/设置页，逻辑已 TESTED；Electron 实机与屏幕共享兼容性 BLOCKED）；API Key 安全存储（safeStorage/DPAPI）仍 NOT_STARTED。
+7. ~~性能基准与安全数据治理~~（阶段六：本地性能基线与报告 `docs/PERFORMANCE.md`、`GET /api/data/export`、`DELETE /api/data?confirm=true` 已 TESTED）；剩余：真实延迟基准（BLOCKED）、数据自动清理策略、桌面端导出/清空入口、ASR 成本统计。
+8. 真实环境验收清单（`docs/ACCEPTANCE_V2.md` 17 项）执行：需 Key 与 Windows 实机条件，当前 BLOCKED。
+9. 桌面主窗口 GitHub / 代码分析 / 知识库页面仍为占位；Electron 打包发布（P10）未开始。

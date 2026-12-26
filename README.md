@@ -130,11 +130,11 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 
 | 范围 | 命令 | 当前结果（2026-12-26 基线） |
 |---|---|---|
-| Python（协议 + Core + 音频 + 控制面 + ASR + 检测 + 回答 + 知识库/简历/GitHub） | `uv run pytest -q` | 596 passed, 3 skipped |
+| Python（协议 + Core + 音频 + 控制面 + ASR + 检测 + 回答 + 知识库/简历/GitHub） | `uv run pytest -q` | 603 passed, 3 skipped（V2 阶段六后） |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
-| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 15 passed |
+| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 33 passed（含 PR #53 悬浮窗测试；未合并前主链为 15） |
 | 类型检查 | `pnpm -r --if-present run typecheck` | 通过（含 vue-tsc） |
 | 握手端到端 | `pwsh -File scripts/e2e-smoke.ps1` | PASS |
 | 音频端到端（60s） | `pwsh -File scripts/e2e-audio.ps1 -Seconds 60` | PASS：2995 帧、注入 6 次丢帧全部识别 |
@@ -172,8 +172,21 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 | P3 / P3.2.2 流式 ASR | VAD、会话级 Provider 运行时、Deepgram 参数与自检脚本完成；真实识别 **NOT_VERIFIED**（无 Key） |
 | P4 问题检测 | 完成（TESTED：规则检测/分类/追问/状态机；人工标注集，非真实会议） |
 | P5 DeepSeek 问答 | 完成（TESTED Mock：Answer Runtime/Review/RAG/SSE/取消/答案事件；真实流式 BLOCKED 无 Key） |
-| P6 Electron 悬浮窗 | 未完成（仅骨架；答案事件客户端见未合并 PR #48） |
+| P6 Electron 悬浮窗 | 悬浮窗四区布局/置顶/透明度/字号/内容保护/自定义快捷键已实现（TESTED 逻辑，见 PR #53）；Electron 实机与屏幕共享兼容性 **BLOCKED** |
 | P7 Harness 集成 | 未开始 |
 | P8 独立运行 | 未开始 |
-| P9 性能优化 | 未开始（V2.0 阶段七） |
+| P9 性能优化 | 本地 FakeProvider 基线已建立（首 Token P50 15 ms / 取消 P95 0.2 ms / 旧答案覆盖 0 次，见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)）；真实 LLM 延迟 **BLOCKED** |
 | P10 Windows 打包 | 未开始 |
+
+### V2.0 升级进度（分阶段 PR，未合并）
+
+| 阶段 | 内容 | PR | 证据 |
+|---|---|---|---|
+| 阶段一 | 全仓库审计、统一状态文档、协议一致性修复 | #49 | [docs/AUDIT_V2.md](docs/AUDIT_V2.md)、[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) |
+| 阶段二 / 四 / 六 | 回答引擎 V2、个人知识模型与 GitHub 证据、Hybrid RAG | #50 | `test_answer_engine_v2.py`、`test_answer_v2_eval.py` |
+| 阶段三 | ASR 术语表、重试、延迟与评测指标、双来源触发策略 | #51 | `test_asr_v2.py` |
+| 阶段四 / 六 | GitHub 静态分析 API 与知识库融合（事实/推断/待确认） | #52 | `test_github_analysis.py` |
+| 阶段五 | 桌面悬浮窗、设置页、全局快捷键、内容保护开关 | #53 | `apps/desktop/tests/overlay-*.test.ts` |
+| 阶段七 / 八 / 九 | 性能基线、数据导出与清空、端到端 Mock 集成、验收清单 | 阶段六 PR（见最新分支） | `test_performance_baseline.py`、`test_data_governance.py`、`test_e2e_mock_pipeline.py`、[docs/ACCEPTANCE_V2.md](docs/ACCEPTANCE_V2.md) |
+
+真实环境（真实 DeepSeek Key、真实 ASR、真人会议语料、设备热插拔、30 分钟采集、会议软件屏幕共享兼容性、Electron 实机）均为 **BLOCKED**，详见 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 与 [docs/ACCEPTANCE_V2.md](docs/ACCEPTANCE_V2.md)。
