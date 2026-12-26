@@ -40,10 +40,12 @@ def process_rss_mb() -> float:
         pass
     try:
         if sys.platform == "win32":
+            from ctypes import wintypes
+
             class _ProcessMemoryCounters(ctypes.Structure):
                 _fields_ = [
-                    ("cb", ctypes.c_ulong),
-                    ("PageFaultCount", ctypes.c_ulong),
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
                     ("PeakWorkingSetSize", ctypes.c_size_t),
                     ("WorkingSetSize", ctypes.c_size_t),
                     ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
@@ -54,12 +56,19 @@ def process_rss_mb() -> float:
                     ("PeakPagefileUsage", ctypes.c_size_t),
                 ]
 
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            psapi.GetProcessMemoryInfo.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(_ProcessMemoryCounters),
+                wintypes.DWORD,
+            ]
+            psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
             counters = _ProcessMemoryCounters()
             counters.cb = ctypes.sizeof(counters)
-            handle = ctypes.windll.kernel32.GetCurrentProcess()  # type: ignore[attr-defined]
-            ok = ctypes.windll.psapi.GetProcessMemoryInfo(  # type: ignore[attr-defined]
-                handle, ctypes.byref(counters), counters.cb
-            )
+            handle = kernel32.GetCurrentProcess()
+            ok = psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
             if ok:
                 return round(counters.WorkingSetSize / (1024 * 1024), 1)
     except Exception:
@@ -272,6 +281,9 @@ async def run_stress(
     sample_interval = max(0.05, cfg.sample_interval_seconds)
     last_sample = wall_start
     index = 0
+    paced = cfg.duration_seconds > 0 and cfg.questions_per_minute > 0
+    interval = 60.0 / cfg.questions_per_minute if cfg.questions_per_minute > 0 else 0.0
+    next_submit_at = wall_start
 
     try:
         while True:
@@ -283,6 +295,9 @@ async def run_stress(
             if reached_time and index < cfg.min_questions:
                 pass  # 继续补足最少问题数
             elif reached_time:
+                break
+            # 有时长目标时：按 questions_per_minute 节流，完成计划问题数即结束，避免空转刷爆事件数。
+            if paced and planned > 0 and index >= planned:
                 break
             # 1) 状态更新（模拟桌面端快照/指标读取，验证无界增长）
             for _ in range(state_per_question):
@@ -323,8 +338,16 @@ async def run_stress(
                     await _sample_resources(runtime, counters, sqlite_state, now - wall_start, cpu_start)
                 )
                 last_sample = now
-            # 让出事件循环，推进流式生成/取消
-            await asyncio.sleep(0 if planned >= cfg.min_questions > 0 and cfg.duration_seconds == 0 else 0.005)
+            # 让出事件循环，推进流式生成/取消；有时长目标时按计划间隔节流。
+            if paced and interval > 0:
+                next_submit_at += interval
+                remaining = next_submit_at - time.monotonic()
+                if remaining > 0:
+                    await asyncio.sleep(min(remaining, interval))
+                else:
+                    await asyncio.sleep(0)
+            else:
+                await asyncio.sleep(0)
     finally:
         # 等待在途任务结束（含取消/失败），再关闭运行时
         drain_deadline = time.monotonic() + 10.0
