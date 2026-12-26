@@ -1,6 +1,6 @@
 """RI-4 个人项目知识库。"""
 
-from .ingest import chunks_from_report, chunks_from_resume, technical_chunk
+from .ingest import analysis_summary_chunk, chunks_from_report, chunks_from_resume, technical_chunk
 from .profile import (
     PROVENANCE_LABEL,
     PersonalProfile,
@@ -20,6 +20,7 @@ __all__ = [
     "ProfileEvidence",
     "ProfileProject",
     "Provenance",
+    "analysis_summary_chunk",
     "build_profile",
     "chunks_from_report",
     "chunks_from_resume",

@@ -31,12 +31,12 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 | ASR 运行时（Manager/协调器/广播） | 已实现，Mock 测试通过 |
 | 转写装配 / 缓冲 / SQLite 持久化 | **已实现**（P3.4；真实 WASAPI + Paraformer 2 分钟链路 PASS） |
 | 问题检测引擎（P4） | **TESTED**：规则检测/分类/追问/状态机；人工标注集评测通过，非真实会议 |
-| Core API（RI-6b） | 知识库检索/RAG 上下文/简历 API 已接；GitHub/分析 API 未做 |
+| Core API（RI-6b） | 知识库检索/RAG 上下文/简历/个人资料/回答控制/GitHub 关联与分析 API 已接 |
 | 桌面端（RI-6） | **页面骨架已实现**：六视图切换；答案事件订阅/悬浮窗未接（PR #48 待合并） |
 | RAG（RI-5） | **TESTED**：项目证据/通用知识分离、引用、降级，已接入回答运行时；Hybrid/置信度未做 |
 | 知识库（RI-4） | **TESTED**：FTS5 四类来源、过滤、去重；向量/Hybrid 未做 |
-| 代码分析（RI-3） | **TESTED**：Tree 扫描、敏感排除、静态符号、证据报告、v5 版本；UI/API 未做 |
-| GitHub 关联（RI-2） | **TESTED**：公开仓库读取、候选匹配、v4 状态存储；Core API/OAuth UI 未做 |
+| 代码分析（RI-3） | **TESTED**：Tree 扫描、敏感排除、静态符号、证据报告、v5 版本、知识库写入与 API；UI 未做 |
+| GitHub 关联（RI-2） | **TESTED**：公开仓库读取、候选匹配、v4 状态存储、静态分析写入知识库、Core API；OAuth/PAT UI 未做 |
 | 简历解析（RI-1） | **TESTED**：后端/API/最小桌面 UI、规则项目提取；未做 LLM 抽取 |
 | LLM Review / 问答 | **TESTED（Mock）**：Answer Runtime + Review 门禁 + RAG 注入 + SSE 流式 + 取消 + 答案事件协议；真实 DeepSeek 非流式/Review PASS，真实流式 **BLOCKED**（无 Key） |
 | 30 分钟 ASR 联合测试 | **PASS**（真实 WASAPI + 连接复用 + 转写落库；TTS 音频） |
@@ -130,7 +130,7 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 
 | 范围 | 命令 | 当前结果（2026-12-26 基线） |
 |---|---|---|
-| Python（协议 + Core + 音频 + 控制面 + ASR + 检测 + 回答 + 知识库/简历/GitHub） | `uv run pytest -q` | 591 passed, 3 skipped |
+| Python（协议 + Core + 音频 + 控制面 + ASR + 检测 + 回答 + 知识库/简历/GitHub） | `uv run pytest -q` | 596 passed, 3 skipped |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |

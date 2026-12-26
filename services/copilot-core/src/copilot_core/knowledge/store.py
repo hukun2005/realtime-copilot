@@ -218,6 +218,16 @@ class KnowledgeStore:
         )
         return int(cursor.rowcount)
 
+    def delete_by_repository(self, repository_id: str) -> int:
+        """删除某仓库的旧知识块（重新分析时避免旧提交证据残留/重复）。"""
+        if not repository_id:
+            return 0
+        cursor = self._connection.execute(
+            "DELETE FROM knowledge_chunks WHERE repository_id = ?",
+            (repository_id,),
+        )
+        return int(cursor.rowcount)
+
     @staticmethod
     def _filters(
         *,
