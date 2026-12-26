@@ -5,6 +5,7 @@ from .coordinator import AsrCoordinator
 from .deepgram import DeepgramProvider
 from .glossary import Correction, Glossary, GlossaryEntry, GlossaryResult
 from .manager import AsrManager
+from .numbers import NumberChange, NumberResult, chinese_to_number, normalize_numbers
 from .provider import (
     AsrAuthError,
     AsrError,
@@ -47,6 +48,8 @@ __all__ = [
     "GlossaryEntry",
     "GlossaryResult",
     "MockAsrProvider",
+    "NumberChange",
+    "NumberResult",
     "Segmenter",
     "SpeechSegment",
     "VadEvent",
@@ -55,4 +58,6 @@ __all__ = [
     "VadProvider",
     "VadUnavailable",
     "WebRtcVadProvider",
+    "chinese_to_number",
+    "normalize_numbers",
 ]

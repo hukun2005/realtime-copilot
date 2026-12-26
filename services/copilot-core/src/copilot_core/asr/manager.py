@@ -12,6 +12,7 @@ from typing import Any
 from copilot_protocol import make_asr_error, make_asr_result, make_asr_status
 
 from ..evaluation.latency import percentile
+from ..evaluation.metrics import partial_stability
 from ..tickets import TicketIssuer
 from .glossary import Glossary
 from .provider import AsrError, AsrProvider, AsrResult
@@ -67,6 +68,13 @@ class AsrManager:
         self._revisions: deque[dict[str, Any]] = deque(maxlen=max(1, max_revisions))
         self._final_latency_ms: deque[float] = deque(maxlen=200)
         self._segment_started: dict[str, float] = {}
+        # V2.1：final 去重（相同 segment + 相同文本重复到达时不再重复广播/修订）、partial 稳定性与数字修订统计。
+        self._finalized_raw: dict[str, str] = {}
+        self._finalized_order: deque[str] = deque()
+        self._duplicate_finals = 0
+        self._number_corrections = 0
+        self._partial_texts: dict[str, list[str]] = {}
+        self._partial_stability: deque[float] = deque(maxlen=100)
 
     @property
     def state(self) -> AsrState:
@@ -98,8 +106,15 @@ class AsrManager:
             "latencySamples": len(self._final_latency_ms),
             "latencyP50Ms": round(percentile(list(self._final_latency_ms), 50), 1),
             "latencyP95Ms": round(percentile(list(self._final_latency_ms), 95), 1),
+            "duplicateFinals": self._duplicate_finals,
+            "partialStability": (
+                round(sum(self._partial_stability) / len(self._partial_stability), 3)
+                if self._partial_stability
+                else 1.0
+            ),
             "glossary": {
                 "corrections": self._glossary_corrections,
+                "numbers": self._number_corrections,
                 "terms": dict(self._glossary_terms),
             },
         }
@@ -247,10 +262,23 @@ class AsrManager:
 
         final_text = result.text
         if result.final:
+            # 同一 segment 的 final 重复到达：文本一致则静默去重；不一致则报冲突。
+            if result.segment_id in self._finalized_raw:
+                if self._finalized_raw[result.segment_id] == result.text:
+                    self._duplicate_finals += 1
+                    return
+                await self._publish_error(
+                    "asr_segment_conflict",
+                    "conflicting duplicate final for finalized segment",
+                    result.segment_id,
+                )
+                return
             glossary_result = self._glossary.normalize(result.text, confidence=result.confidence)
             final_text = glossary_result.text
             if glossary_result.changed:
                 self._glossary_corrections += 1
+                if glossary_result.number_changes:
+                    self._number_corrections += 1
                 for term in glossary_result.terms:
                     self._glossary_terms[term] = self._glossary_terms.get(term, 0) + 1
                 self._revisions.append(
@@ -260,6 +288,10 @@ class AsrManager:
                         "rawText": result.text,
                         "text": final_text,
                         "terms": list(glossary_result.terms),
+                        "numberChanges": [
+                            f"{item.matched}→{item.replacement}"
+                            for item in glossary_result.number_changes
+                        ],
                         "confidence": result.confidence,
                         "tsMs": int(time.time() * 1000),
                     }
@@ -285,6 +317,21 @@ class AsrManager:
         except AsrStreamError as error:
             await self._publish_error("asr_segment_conflict", str(error), segment.segment_id)
             return
+
+        if result.final:
+            self._finalized_raw[result.segment_id] = result.text
+            self._finalized_order.append(result.segment_id)
+            while len(self._finalized_order) > 512:
+                expired = self._finalized_order.popleft()
+                self._finalized_raw.pop(expired, None)
+            texts = self._partial_texts.pop(result.segment_id, None)
+            if texts:
+                self._partial_stability.append(partial_stability(texts).stability)
+        else:
+            bucket = self._partial_texts.setdefault(result.segment_id, [])
+            bucket.append(result.text)
+            if len(bucket) > 12:
+                del bucket[: len(bucket) - 12]
 
         stats = self._by_source.setdefault(result.source, {"partials": 0, "finals": 0})
         if result.final:
