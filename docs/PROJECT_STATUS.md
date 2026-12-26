@@ -144,7 +144,7 @@
 | ASR 术语表/数字规范化/final 去重/partial 稳定性/Provider 对比框架 | TESTED（真实 Provider/真人语料 BLOCKED） | `asr/glossary.py`、`asr/numbers.py`、`asr/manager.py`、`evaluation/metrics.py` | `test_asr_v21.py` | 数字规范化保留原文与修订原因；版本号/惯用语保护 |
 | 实时链路延迟分解/过期片段/自适应 VAD/partial 预览/重复问题去重 | TESTED（真实音频 BLOCKED） | `asr/vad.py`、`asr/manager.py`、`detection/engine.py`、`answering/answer_runtime.py` | `test_realtime_v21.py` | 自适应 VAD 默认关闭；持续流式 Provider 未接入 |
 | 桌面轮询防重入/退避/多显示器窗口恢复/快捷键生命周期 | TESTED（Electron/多屏/共享实机 BLOCKED） | `status-poller.ts`、`window-bounds.ts`、`Overlay.vue`、`App.vue`、`main.ts` | `status-poller.test.ts`、`window-bounds.test.ts` | 复用既有 `CoreConnection` 重连状态机 |
-| 长时间运行压力测试与资源采样 | TESTED（模拟 Provider）；实机 BLOCKED | `copilot_core/stress.py`、`scripts/stress_runtime.py` | `test_stress_v21.py`、`docs/reports/stress-30m.json` | 30 分钟模拟压测结果见报告；不代表真实 Electron/C#/Provider |
+| 长时间运行压力测试与资源采样 | TESTED（模拟 Provider 30 分钟 passed）；实机 BLOCKED | `copilot_core/stress.py`、`scripts/stress_runtime.py` | `test_stress_v21.py`、`docs/reports/stress-30m.json` | 30 分钟：3600 问题/10000 状态更新，RSS 55.5→49.2 MB（峰值 55.9），任务/会话/统计有界，无残留句柄；不代表真实 Electron/C#/Provider |
 | RAG 评测集/指标与 Hybrid 检索优化 | TESTED（真实用户语料 BLOCKED） | `evaluation/rag.py`、`knowledge/text.py`、`knowledge/store.py`、`rag/context.py` | `test_rag_v21.py`、`evaluation/reports/rag-v2.json` | Recall@6 0.95 / MRR 1.0 / 错误证据率 0.3043 / 无证据识别率 1.0 |
 | Prompt Injection 不可信输入隔离 | TESTED（真实模型抵抗力 BLOCKED） | `detection/answer.py` | `test_security_v21.py` | 标签转义 + 包裹 + 系统规则 |
 | 用户资料删除生命周期与一键清空内存状态 | TESTED | `app.py`、`resume/store.py`、`github/store.py`、`detection/*`、`answering/answer_runtime.py` | `test_security_v21.py`、`test_data_governance.py` | 删除简历级联清理孤儿仓库/快照/报告/知识块；清空含内存状态与 stale active_resume_id |

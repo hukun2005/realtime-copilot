@@ -73,7 +73,7 @@ pnpm -C apps/desktop build
 
 ### 5.2 压力测试结果（模拟 Provider，非真实 LLM/ASR）
 - CI 快速压测（`test_stress_v21.py`）：180 问题 + 2000 状态更新 + 6 会话（runtime max_sessions=4）+ 取消/重生成/会话释放/Provider 超时/SQLite 锁竞争；断言 `trackedTasks ≤ 24`、`trackedSessions ≤ 4`、`historySessions ≤ 4`、统计样本不超容量、`oldAnswerOverwrites=0`、无残留句柄、SQLite 正常。
-- 30 分钟压力测试：运行 `scripts/stress_runtime.py --minutes 30 --questions-per-minute 120 --state-updates 10000 --sample-interval 10`，报告见 `docs/reports/stress-30m.json`（模拟 Provider；RSS 基线/峰值/增长、CPU、任务数、SQLite 行数）。**真实 Electron/C# 进程内存、真实音频设备与真实 Provider 网络行为仍 BLOCKED。**
+- 30 分钟压力测试（2026-12-26 22:34–23:04，模拟 Provider，Windows 本机）：`scripts/stress_runtime.py --minutes 30 --questions-per-minute 120 --state-updates 10000 --sample-interval 10`，报告 `docs/reports/stress-30m.json`（178 采样点）：时长 1800.06s；提交 3600 问题（120/min 节流）、3535 次 Provider 调用（completed 3212 / cancelled 276 / failed 323，含每 11 题模拟超时）、10000 次状态更新、3600 次 SQLite 写入 + 1 次预期内锁竞争探测；RSS 基线 55.5 MB → 最终 49.2 MB（峰值 55.9 MB，增长 -6.3 MB）；结束时 trackedTasks=20、trackedSessions=4、historySessions=4、firstToken/cancel 样本均封顶 200；`oldAnswerOverwrites=0`、`noLingeringHandles=true`、`sqliteOk=true`，总判定 passed。**真实 Electron/C# 进程内存、真实音频设备与真实 Provider 网络行为仍 BLOCKED；60/120 分钟未在实机执行。**
 
 ### 5.3 延迟分解（Segment 模式）
 - `AsrManager.snapshot().latencyBreakdown`：`queueP50Ms/queueP95Ms`（VAD 产出→ASR 开始）与 `asrP50Ms/asrP95Ms`（ASR 开始→Final）；`expiredSegments` 记录丢弃的过旧片段。
