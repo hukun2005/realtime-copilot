@@ -14,6 +14,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from .numbers import normalize_numbers
+
 
 @dataclass(frozen=True)
 class GlossaryEntry:
@@ -29,6 +31,8 @@ class Correction:
     matched: str
     start: int
     end: int
+    kind: str = "term"  # term | number
+    replacement: str = ""
 
 
 @dataclass(frozen=True)
@@ -44,24 +48,35 @@ class GlossaryResult:
 
     @property
     def terms(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(item.term for item in self.corrections))
+        return tuple(dict.fromkeys(item.term for item in self.corrections if item.kind == "term"))
+
+    @property
+    def number_changes(self) -> tuple[Correction, ...]:
+        return tuple(item for item in self.corrections if item.kind == "number")
 
 
 # 空格/连写/大小写规范化（低歧义，默认总是应用）
 DEFAULT_ENTRIES: tuple[GlossaryEntry, ...] = (
     GlossaryEntry("Vue3", ("vue 3", "vue三")),
     GlossaryEntry("Vue2", ("vue 2", "vue二")),
-    GlossaryEntry("TypeScript", ("type script",)),
+    GlossaryEntry("Vue", ("维尤",), min_confidence=0.7),
+    GlossaryEntry("TypeScript", ("type script", "typescript")),
     GlossaryEntry("JavaScript", ("java script",)),
     GlossaryEntry("Node.js", ("node js", "nodejs")),
+    GlossaryEntry("Spring Boot", ("springboot", "spring boot框架")),
+    GlossaryEntry("React", ("react js", "reactjs")),
     GlossaryEntry("WebSocket", ("web socket", "web sockets")),
     GlossaryEntry("FastAPI", ("fast api",)),
+    GlossaryEntry("Electron", ("electron js",)),
     GlossaryEntry("DeepSeek", ("deep seek",)),
     GlossaryEntry("GitHub", ("git hub", "get hub")),
-    GlossaryEntry("PostgreSQL", ("postgres sql", "post gres")),
+    GlossaryEntry("PostgreSQL", ("postgres sql", "post gres", "postgres")),
     GlossaryEntry("SQLite", ("sql lite",)),
     GlossaryEntry("MySQL", ("my sql",)),
     GlossaryEntry("MongoDB", ("mongo db",)),
+    GlossaryEntry("Docker", ("多克尔", "道克尔"), min_confidence=0.7),
+    GlossaryEntry("Kubernetes", ("k8s", "k 8 s", "库伯内特斯"), min_confidence=0.6),
+    GlossaryEntry("Linux", ("利纳克斯", "林纳克斯"), min_confidence=0.7),
     GlossaryEntry("HTTP", ("h t t p",)),
     GlossaryEntry("HTTPS", ("h t t p s",)),
     GlossaryEntry("TCP", ("t c p",)),
@@ -75,6 +90,7 @@ DEFAULT_ENTRIES: tuple[GlossaryEntry, ...] = (
     GlossaryEntry("Redis", ("瑞迪斯", "雷迪斯"), min_confidence=0.7),
     GlossaryEntry("MySQL", ("麦斯口", "买斯口"), min_confidence=0.7),
     GlossaryEntry("Python", ("拍森", "派森"), min_confidence=0.7),
+    GlossaryEntry("Java", ("加瓦", "佳瓦"), min_confidence=0.7),
     GlossaryEntry("Pinia", ("皮尼亚",), min_confidence=0.7),
     # 歧义别名：必须同时具备上下文与置信度
     GlossaryEntry(
@@ -116,9 +132,21 @@ class Glossary:
     def normalize(self, text: str, *, confidence: float | None = None) -> GlossaryResult:
         if not text or not text.strip():
             return GlossaryResult(raw=text, text=text, confidence=confidence)
-        lowered = text.lower()
-        current = text
-        corrections: list[Correction] = []
+        # 先做数字/日期/时间/版本号规范化（保留原始文本），再做技术术语修订。
+        numeric = normalize_numbers(text)
+        current = numeric.text
+        corrections: list[Correction] = [
+            Correction(
+                term="number",
+                matched=change.matched,
+                start=0,
+                end=0,
+                kind="number",
+                replacement=change.replacement,
+            )
+            for change in numeric.changes
+        ]
+        lowered = current.lower()
         for _alias, entry, pattern in self._patterns:
             if confidence is not None and confidence < entry.min_confidence:
                 continue
@@ -138,6 +166,8 @@ class Glossary:
                         matched=match.group(0),
                         start=match.start(),
                         end=match.end(),
+                        kind="term",
+                        replacement=canonical,
                     )
                 )
                 return canonical

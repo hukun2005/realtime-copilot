@@ -12,9 +12,12 @@
 from __future__ import annotations
 
 import itertools
+import re
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+
+from .latency import percentile
 
 
 @dataclass(frozen=True)
@@ -275,6 +278,202 @@ def partial_stability(revisions: Sequence[str]) -> PartialStability:
         average_churn=average,
         stability=max(0.0, 1.0 - average),
     )
+
+
+_NUMERIC_TOKEN = re.compile(r"\d+(?:\.\d+)?%?")
+
+
+@dataclass(frozen=True)
+class NumericAccuracy:
+    """数字识别准确率：参考文本中的数字/百分比 token 是否在识别结果中保留。"""
+
+    total: int
+    correct: int
+    missing: tuple[str, ...]
+    wrong: tuple[str, ...]
+    accuracy: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "total": self.total,
+            "correct": self.correct,
+            "missing": list(self.missing),
+            "wrong": list(self.wrong),
+            "accuracy": self.accuracy,
+        }
+
+
+def numeric_tokens(text: str) -> list[str]:
+    normalized = unicodedata.normalize("NFKC", text or "")
+    return _NUMERIC_TOKEN.findall(normalized)
+
+
+def numeric_accuracy(reference: str, hypothesis: str) -> NumericAccuracy:
+    expected = list(dict.fromkeys(numeric_tokens(reference)))
+    actual = list(dict.fromkeys(numeric_tokens(hypothesis)))
+    actual_set = set(actual)
+    expected_set = set(expected)
+    correct = [token for token in expected if token in actual_set]
+    missing = tuple(token for token in expected if token not in actual_set)
+    wrong = tuple(token for token in actual if token not in expected_set)
+    accuracy = round(len(correct) / len(expected), 4) if expected else 1.0
+    return NumericAccuracy(
+        total=len(expected),
+        correct=len(correct),
+        missing=missing,
+        wrong=wrong,
+        accuracy=accuracy,
+    )
+
+
+@dataclass(frozen=True)
+class FinalStabilityReport:
+    """Final 转写稳定性：重复、冲突、时间戳回退、片段重叠与乱序。"""
+
+    total: int
+    duplicates: int
+    conflicts: int
+    timestamp_regressions: int
+    overlaps: int
+    out_of_order: int
+
+    @property
+    def clean(self) -> bool:
+        return not (self.conflicts or self.timestamp_regressions or self.overlaps or self.out_of_order)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "total": self.total,
+            "duplicates": self.duplicates,
+            "conflicts": self.conflicts,
+            "timestampRegressions": self.timestamp_regressions,
+            "overlaps": self.overlaps,
+            "outOfOrder": self.out_of_order,
+            "clean": self.clean,
+        }
+
+
+def final_stability(finals: Sequence[dict]) -> FinalStabilityReport:
+    """分析 final 事件序列（按到达顺序）的稳定性。
+
+    事件字段支持 camelCase 与 snake_case：segmentId/segment_id、text、
+    startTsNs/start_ts_ns、endTsNs/end_ts_ns。
+    """
+    seen: dict[str, tuple[str, int]] = {}
+    duplicates = conflicts = regressions = overlaps = out_of_order = 0
+    last_start: int | None = None
+    last_end = 0
+    last_segment: str | None = None
+    for item in finals:
+        segment = str(item.get("segmentId") or item.get("segment_id") or "")
+        text = str(item.get("text") or "")
+        start = int(item.get("startTsNs") or item.get("start_ts_ns") or 0)
+        end = int(item.get("endTsNs") or item.get("end_ts_ns") or 0)
+        previous = seen.get(segment)
+        if previous is not None:
+            if previous[0] == text:
+                duplicates += 1
+            else:
+                conflicts += 1
+            if end < previous[1]:
+                regressions += 1
+        seen[segment] = (text, end)
+        if last_start is not None:
+            if start < last_start:
+                out_of_order += 1
+            if segment != last_segment and start < last_end:
+                overlaps += 1
+        last_start, last_end, last_segment = start, end, segment
+    return FinalStabilityReport(
+        total=len(finals),
+        duplicates=duplicates,
+        conflicts=conflicts,
+        timestamp_regressions=regressions,
+        overlaps=overlaps,
+        out_of_order=out_of_order,
+    )
+
+
+@dataclass(frozen=True)
+class ProviderEvalReport:
+    """单个 ASR Provider 的评测结果（合成/离线样本；真实 Provider 需真实 Key）。"""
+
+    provider: str
+    samples: int
+    cer_micro: float
+    wer_micro: float
+    term_accuracy: float
+    numeric_accuracy: float
+    partial_stability: float
+    final_latency_p50_ms: float
+    final_latency_p95_ms: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "provider": self.provider,
+            "samples": self.samples,
+            "cerMicro": self.cer_micro,
+            "werMicro": self.wer_micro,
+            "termAccuracy": self.term_accuracy,
+            "numericAccuracy": self.numeric_accuracy,
+            "partialStability": self.partial_stability,
+            "finalLatencyP50Ms": self.final_latency_p50_ms,
+            "finalLatencyP95Ms": self.final_latency_p95_ms,
+        }
+
+
+def evaluate_asr_provider(provider: str, samples: Sequence[dict]) -> ProviderEvalReport:
+    """对某 Provider 的样本列表计算统一指标。
+
+    样本字段：reference、hypothesis、terms（可选）、partials（可选，partial 文本序列）、
+    finalLatencyMs（可选）、category（可选）。
+    """
+    scores: list[SampleScore] = []
+    term_scores: list[float] = []
+    numeric_scores: list[float] = []
+    stability_scores: list[float] = []
+    latencies: list[float] = []
+    for index, sample in enumerate(samples):
+        reference = str(sample.get("reference") or "")
+        hypothesis = str(sample.get("hypothesis") or "")
+        scores.append(
+            score_sample(
+                sample_id=str(sample.get("id") or index),
+                category=str(sample.get("category") or "default"),
+                reference=reference,
+                hypothesis=hypothesis,
+            )
+        )
+        if sample.get("terms"):
+            term_scores.append(term_accuracy(reference, hypothesis, list(sample["terms"])).accuracy)
+        numeric_scores.append(numeric_accuracy(reference, hypothesis).accuracy)
+        if sample.get("partials"):
+            stability_scores.append(partial_stability(list(sample["partials"])).stability)
+        if sample.get("finalLatencyMs") is not None:
+            latencies.append(float(sample["finalLatencyMs"]))
+    aggregated = aggregate(scores)
+
+    def mean(values: list[float]) -> float:
+        return round(sum(values) / len(values), 4) if values else 1.0
+
+    return ProviderEvalReport(
+        provider=provider,
+        samples=len(samples),
+        cer_micro=aggregated.cer_micro,
+        wer_micro=aggregated.wer_micro,
+        term_accuracy=mean(term_scores),
+        numeric_accuracy=mean(numeric_scores),
+        partial_stability=mean(stability_scores),
+        final_latency_p50_ms=round(percentile(latencies, 50), 1) if latencies else 0.0,
+        final_latency_p95_ms=round(percentile(latencies, 95), 1) if latencies else 0.0,
+    )
+
+
+def compare_providers(results: dict[str, Sequence[dict]]) -> dict[str, dict[str, object]]:
+    """对比多个 Provider（含可选本地/模拟 Provider）；无真实 Key 的 Provider 标记 BLOCKED 由调用方负责。"""
+    return {
+        name: evaluate_asr_provider(name, samples).to_dict() for name, samples in results.items()
+    }
 
 
 def aggregate(scores: Iterable[SampleScore]) -> AggregateScore:
