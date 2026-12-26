@@ -192,7 +192,19 @@ class ProvisionalAnswerController:
         if not request_id:
             return FinalDecision("none")
         if not self._runtime.is_running(request_id):
-            # 临时任务已结束（完成/被新问题抢占/取消）：交给正常 Final 流程处理。
+            status = self._runtime.status(request_id)
+            current_state = str(status.get("state") or "") if status is not None else ""
+            provisional_text = str(state.get("text") or "")
+            if (
+                current_state == "completed"
+                and question is not None
+                and _similarity(_normalize(question.text or text), provisional_text)
+                >= self.config.reuse_similarity
+            ):
+                # 草稿在 Final 到达前已经生成完毕且内容基本一致：直接复用，不再重复请求模型。
+                self.reused += 1
+                return FinalDecision("reuse", request_id)
+            # 已取消/失败/被抢占/内容差异：交给正常 Final 流程处理。
             return FinalDecision("none")
         if question is None:
             await self._runtime.cancel(request_id, reason="review_rejected")

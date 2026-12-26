@@ -433,6 +433,30 @@ async def test_provisional_final_similar_reuses_same_request() -> None:
     await runtime.close()
 
 
+async def test_provisional_completed_before_final_reuses_answer_without_new_request() -> None:
+    runtime, _recorder, engine, controller, provider = _provisional_setup(
+        FakeProvider(["完整草稿答案。"])
+    )
+    request_id = await _stable_partial(controller, "seg_a", "请解释 Vue3 的响应式原理")
+    assert request_id is not None
+    await wait_state(runtime, request_id, "completed")
+    final_question, _ = engine.ingest_final(
+        segment_id="seg_a", source="loopback", text="请解释一下 Vue3 的响应式原理。"
+    )
+    assert final_question is not None
+    decision = await controller.on_final(
+        segment_id="seg_a",
+        source="loopback",
+        text=final_question.text,
+        question=final_question,
+        session_id="sess_standalone",
+    )
+    assert decision.action == "reuse" and decision.request_id == request_id
+    assert provider.calls == 1
+    assert controller.reused == 1
+    await runtime.close()
+
+
 async def test_provisional_final_different_cancels_and_regenerates() -> None:
     runtime, recorder, engine, controller, provider = _provisional_setup(
         FakeProvider(["临时回答。"], delay=0.03)
@@ -1136,8 +1160,11 @@ async def test_app_partial_draft_reuse_and_latency_endpoints(
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     app = create_app(config, token=token, data_dir=data_dir, version="test")
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=_sse_body(["第一段核心结论。", "补充细节。"]))
+    class DelayedTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            # 让草稿任务在 Final 到达前处于流式生成中，避免 CI 上因速度差异产生竞态。
+            await asyncio.sleep(0.05)
+            return httpx.Response(200, content=_sse_body(["第一段核心结论。", "补充细节。"]))
 
     async with app.router.lifespan_context(app):
         events: list[RuntimeEvent] = []
@@ -1153,7 +1180,7 @@ async def test_app_partial_draft_reuse_and_latency_endpoints(
             store=KnowledgeStore(app.state.db),
             publish=publish,
             api_key="test",
-            transport=httpx.MockTransport(handler),
+            transport=DelayedTransport(),
             latency=app.state.latency,
         )
         app.state.answer_runtime = stack.runtime
@@ -1183,9 +1210,13 @@ async def test_app_partial_draft_reuse_and_latency_endpoints(
         await asyncio.sleep(0.01)
         assert events == []
         await app.state.asr_events(partial)  # 稳定第二次 Partial → 创建草稿
-        await asyncio.sleep(0.01)
-        assert events and events[0].type == "answer.started"
+        deadline = asyncio.get_running_loop().time() + 1
+        while not events:
+            assert asyncio.get_running_loop().time() < deadline
+            await asyncio.sleep(0.002)
+        assert events[0].type == "answer.started"
         assert to_protocol(events[0]).payload.draft is True
+        done.clear()
 
         final = make_event(
             "asr.final",
