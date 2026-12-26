@@ -41,6 +41,7 @@ class AsrManager:
         max_retries: int = 2,
         retry_backoff_seconds: float = 0.2,
         max_revisions: int = 50,
+        max_segment_age_seconds: float = 8.0,
     ) -> None:
         self._pipeline = pipeline
         self._tickets = tickets
@@ -75,6 +76,10 @@ class AsrManager:
         self._number_corrections = 0
         self._partial_texts: dict[str, list[str]] = {}
         self._partial_stability: deque[float] = deque(maxlen=100)
+        # V2.1：排队等待延迟、过期片段（避免对过旧语音发起无意义识别）。
+        self._max_segment_age = max(0.0, max_segment_age_seconds)
+        self._queue_latency_ms: deque[float] = deque(maxlen=200)
+        self._expired_segments = 0
 
     @property
     def state(self) -> AsrState:
@@ -107,6 +112,16 @@ class AsrManager:
             "latencyP50Ms": round(percentile(list(self._final_latency_ms), 50), 1),
             "latencyP95Ms": round(percentile(list(self._final_latency_ms), 95), 1),
             "duplicateFinals": self._duplicate_finals,
+            "expiredSegments": self._expired_segments,
+            "queueSamples": len(self._queue_latency_ms),
+            "queueP50Ms": round(percentile(list(self._queue_latency_ms), 50), 1),
+            "queueP95Ms": round(percentile(list(self._queue_latency_ms), 95), 1),
+            "latencyBreakdown": {
+                "queueP50Ms": round(percentile(list(self._queue_latency_ms), 50), 1),
+                "queueP95Ms": round(percentile(list(self._queue_latency_ms), 95), 1),
+                "asrP50Ms": round(percentile(list(self._final_latency_ms), 50), 1),
+                "asrP95Ms": round(percentile(list(self._final_latency_ms), 95), 1),
+            },
             "partialStability": (
                 round(sum(self._partial_stability) / len(self._partial_stability), 3)
                 if self._partial_stability
@@ -202,7 +217,18 @@ class AsrManager:
 
             if not self._active:
                 return
-            self._segment_started[segment.segment_id] = time.monotonic()
+            now = time.monotonic()
+            created_at = getattr(segment, "created_at", now)
+            age = max(0.0, now - created_at)
+            self._queue_latency_ms.append(round(age * 1000, 1))
+            if self._max_segment_age > 0 and age > self._max_segment_age:
+                # 过期片段：直接丢弃并释放，避免积压时对过旧语音继续识别/触发过期回答。
+                self._expired_segments += 1
+                release = getattr(self._pipeline, "release_segment", None)
+                if release is not None:
+                    release(segment)
+                continue
+            self._segment_started[segment.segment_id] = now
             await self._transcribe(segment)
 
     async def _transcribe(self, segment: SpeechSegment) -> None:

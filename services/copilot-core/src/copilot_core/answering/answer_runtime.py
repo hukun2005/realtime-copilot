@@ -57,6 +57,7 @@ class AnswerRuntime:
         cleanup_keep: int = 100,
         max_sessions: int = 32,
         stats_window: int = 200,
+        dedupe_window_seconds: float = 8.0,
     ) -> None:
         self._provider = provider
         self._publish = publish
@@ -70,6 +71,8 @@ class AnswerRuntime:
         self._cleanup_keep = max(0, cleanup_keep)
         self._max_sessions = max(1, max_sessions)
         self._stats_window = max(1, stats_window)
+        self._dedupe_window = max(0.0, dedupe_window_seconds)
+        self._recent_submissions: deque[tuple[str, str, float, str]] = deque(maxlen=64)
         self._tasks: dict[str, AnswerTask] = {}
         self._handles: dict[str, asyncio.Task[None]] = {}
         self._session_active: dict[str, str] = {}
@@ -112,6 +115,21 @@ class AnswerRuntime:
             )
         ):
             return existing
+        now = asyncio.get_running_loop().time()
+        normalized = question.normalized_text.strip().lower()
+        if dedupe and self._dedupe_window > 0 and normalized:
+            # 同一会话内短时间内重复提交相同问题（如 ASR 重复 final）不再重复生成。
+            while self._recent_submissions and now - self._recent_submissions[0][2] > self._dedupe_window:
+                self._recent_submissions.popleft()
+            for recent_session, recent_text, _ts, recent_id in reversed(self._recent_submissions):
+                if recent_session != session_id or recent_text != normalized:
+                    continue
+                recent_task = self._tasks.get(recent_id)
+                if recent_task is not None and recent_task.state in (
+                    TaskState.RUNNING,
+                    TaskState.COMPLETED,
+                ):
+                    return recent_id
 
         active = self._session_active.get(session_id)
         if active is not None:
@@ -132,6 +150,8 @@ class AnswerRuntime:
         self._tasks[request_id] = task
         self._session_active[session_id] = request_id
         self._question_requests[(session_id, question.id)] = request_id
+        if normalized:
+            self._recent_submissions.append((session_id, normalized, now, request_id))
         self._submitted += 1
         self._append_history(task)
         self.cleanup(keep=self._cleanup_keep)
