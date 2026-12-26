@@ -261,7 +261,11 @@ def create_app(
         runtime = getattr(app.state, "answer_runtime", None)
         if runtime is not None and handler is not None and handler.session_id is not None:
             try:
-                await runtime.cancel_session(handler.session_id)
+                release = getattr(runtime, "release_session", None)
+                if release is not None:
+                    await release(handler.session_id)
+                else:
+                    await runtime.cancel_session(handler.session_id)
             except Exception:
                 logger.exception("answer session cancel failed")
         try:

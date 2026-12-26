@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AnswerEvent, TranscriptEvent } from '../src/shared/bridge'
 import type { AudioStatus, CoreStatus } from '../src/shared/status'
-import { OverlayState } from '../src/renderer/services/overlay-state'
+import { HISTORY_LIMIT, OverlayState } from '../src/renderer/services/overlay-state'
 
 const CONNECTED: CoreStatus = {
   phase: 'connected',
@@ -148,6 +148,89 @@ describe('OverlayState', () => {
     state.setStyle('star')
     expect(state.snapshot().style).toBe('star')
     state.setContentProtection(false)
+    expect(state.snapshot().contentProtection).toBe(false)
+  })
+})
+
+describe('OverlayState memory governance (V2.1)', () => {
+  function pushQuestions(state: OverlayState, count: number, sessionId = 'sess_mem'): void {
+    for (let index = 0; index < count; index += 1) {
+      const requestId = `${sessionId}_req_${index}`
+      state.applyAnswer(
+        answerEvent(
+          'answer.started',
+          { question: `第 ${index} 个问题？`, questionType: 'technical' },
+          { requestId, generation: index + 1, sessionId },
+        ),
+      )
+      state.applyAnswer(
+        answerEvent(
+          'answer.completed',
+          { answer: `答案 ${index}`, finishReason: 'stop', usage: null },
+          { requestId, generation: index + 1, sessionId, sequence: 2 },
+        ),
+      )
+    }
+  }
+
+  it.each([100, 1000, 10000])('bounds history and Map size after %i questions', (count) => {
+    const state = new OverlayState()
+    pushQuestions(state, count)
+    const sizes = state.sizes()
+    expect(sizes.order).toBe(HISTORY_LIMIT)
+    expect(sizes.questions).toBe(HISTORY_LIMIT)
+    expect(sizes.generations).toBe(1)
+    const view = state.snapshot()
+    expect(view.history).toHaveLength(HISTORY_LIMIT)
+    expect(view.current?.requestId).toBe(`sess_mem_req_${count - 1}`)
+    expect(view.current?.answer).toBe(`答案 ${count - 1}`)
+    // 历史切换正常，被淘汰的旧请求不可选
+    expect(state.selectHistory('sess_mem_req_0')).toBe(false)
+    expect(state.selectHistory(`sess_mem_req_${count - 2}`)).toBe(true)
+    expect(state.snapshot().current?.requestId).toBe(`sess_mem_req_${count - 2}`)
+  })
+
+  it('prunes generations for sessions no longer referenced by history', () => {
+    const state = new OverlayState()
+    pushQuestions(state, 5, 'sess_a')
+    pushQuestions(state, 5, 'sess_b')
+    // 两个会话都在历史窗口内
+    expect(state.sizes().generations).toBe(2)
+    // 再推进 HISTORY_LIMIT 条 sess_c，淘汰 sess_a 的全部记录
+    pushQuestions(state, HISTORY_LIMIT + 2, 'sess_c')
+    expect(state.sizes().questions).toBe(HISTORY_LIMIT)
+    expect(state.sizes().generations).toBe(1)
+    expect(state.snapshot().history.every((item) => item.sessionId === 'sess_c')).toBe(true)
+  })
+
+  it('never deletes the currently selected question when trimming', () => {
+    const state = new OverlayState()
+    pushQuestions(state, HISTORY_LIMIT, 'sess_a')
+    expect(state.selectHistory('sess_a_req_0')).toBe(true)
+    // 新请求产生时旧选中项会被淘汰，current 必须切到有效对象而不是悬空引用
+    state.applyAnswer(
+      answerEvent(
+        'answer.delta',
+        { delta: '新答案' },
+        { requestId: 'req_new', generation: 1, sessionId: 'sess_b', sequence: 1 },
+      ),
+    )
+    const view = state.snapshot()
+    expect(view.current?.requestId).toBe('req_new')
+    expect(state.sizes().questions).toBe(HISTORY_LIMIT)
+    expect(view.history).toHaveLength(HISTORY_LIMIT)
+  })
+
+  it('reset clears session state but keeps style and content protection', () => {
+    const state = new OverlayState()
+    pushQuestions(state, 3)
+    state.setStyle('star')
+    state.setContentProtection(false)
+    state.reset()
+    expect(state.sizes()).toEqual({ questions: 0, order: 0, generations: 0 })
+    expect(state.snapshot().current).toBeNull()
+    expect(state.snapshot().history).toEqual([])
+    expect(state.snapshot().style).toBe('star')
     expect(state.snapshot().contentProtection).toBe(false)
   })
 })

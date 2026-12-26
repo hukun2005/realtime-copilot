@@ -1,8 +1,14 @@
 /**
- * V2 阶段五：悬浮窗纯状态机（不依赖 DOM / Electron，便于 vitest 覆盖）。
+ * V2 阶段五 / V2.1：悬浮窗纯状态机（不依赖 DOM / Electron，便于 vitest 覆盖）。
  *
  * 输入：Core 状态、音频状态、ASR partial/final、Answer 事件、用户操作；
  * 输出：四区布局所需的只读视图（运行状态 / 当前问题 / 当前回答 / 历史问题）。
+ *
+ * 内存治理（V2.1）：
+ * - questions Map 与 order 数组都严格受 HISTORY_LIMIT 约束，淘汰时同步从 Map 删除；
+ * - 当前选中的问题不会被误删（若被淘汰则切换到最新问题）；
+ * - generations 仅保留仍被历史视图引用的会话，避免长期运行时无限增长；
+ * - reset() 用于会话切换/退出时清理全部会话状态。
  */
 
 import type { AnswerEvent, TranscriptEvent } from '../../shared/bridge'
@@ -13,6 +19,7 @@ export type OverlayAnswerState = 'idle' | 'running' | 'completed' | 'cancelled' 
 
 export interface OverlayQuestionView {
   requestId: string
+  sessionId: string
   questionId: string
   generation: number
   question: string
@@ -39,7 +46,13 @@ export interface OverlayView {
   contentProtection: boolean
 }
 
-const HISTORY_LIMIT = 20
+export interface OverlayStateSizes {
+  questions: number
+  order: number
+  generations: number
+}
+
+export const HISTORY_LIMIT = 20
 const TERMINAL = new Set<OverlayAnswerState>(['completed', 'cancelled', 'failed'])
 
 export class OverlayState {
@@ -91,6 +104,27 @@ export class OverlayState {
     this.notice = notice
   }
 
+  /** 清空会话数据（切换会话/退出时调用）；保留用户偏好（风格/内容保护）。 */
+  reset(): void {
+    this.questions.clear()
+    this.order = []
+    this.currentId = null
+    this.generations.clear()
+    this.partialText = ''
+    this.finals = []
+    this.notice = null
+    this.capturing = false
+  }
+
+  /** 供测试与内存验收使用：当前内部集合大小。 */
+  sizes(): OverlayStateSizes {
+    return {
+      questions: this.questions.size,
+      order: this.order.length,
+      generations: this.generations.size,
+    }
+  }
+
   applyTranscript(event: TranscriptEvent): void {
     if (event.isFinal) {
       this.partialText = ''
@@ -112,6 +146,7 @@ export class OverlayState {
     if (!view) {
       view = {
         requestId: event.requestId,
+        sessionId: event.sessionId,
         questionId: event.questionId,
         generation: event.generation,
         question: '',
@@ -122,8 +157,9 @@ export class OverlayState {
         errorCode: null,
       }
       this.questions.set(event.requestId, view)
-      this.order = [event.requestId, ...this.order.filter((id) => id !== event.requestId)].slice(0, HISTORY_LIMIT)
-      for (const stale of this.order.slice(HISTORY_LIMIT)) this.questions.delete(stale)
+      this.order = [event.requestId, ...this.order.filter((id) => id !== event.requestId)]
+      this.evictOverflow(event.requestId)
+      this.pruneGenerations(event.sessionId)
     }
     view.generation = event.generation
     view.questionId = event.questionId
@@ -171,6 +207,30 @@ export class OverlayState {
       }
       default:
         return false
+    }
+  }
+
+  /** 历史数组截断时，同步从 questions Map 删除被淘汰项（不删当前项）。 */
+  private evictOverflow(latestId: string): void {
+    if (this.order.length <= HISTORY_LIMIT) return
+    const kept = this.order.slice(0, HISTORY_LIMIT)
+    const evicted = this.order.slice(HISTORY_LIMIT)
+    if (this.currentId && evicted.includes(this.currentId)) {
+      // 当前选中的旧问题被淘汰时，切到最新问题，避免 current 指向已删除对象。
+      this.currentId = latestId
+    }
+    for (const stale of evicted) {
+      this.questions.delete(stale)
+    }
+    this.order = kept
+  }
+
+  /** generations 只保留仍被历史视图引用的会话（以及当前事件会话）。 */
+  private pruneGenerations(activeSessionId: string): void {
+    const alive = new Set<string>([activeSessionId])
+    for (const view of this.questions.values()) alive.add(view.sessionId)
+    for (const sessionId of [...this.generations.keys()]) {
+      if (!alive.has(sessionId)) this.generations.delete(sessionId)
     }
   }
 
