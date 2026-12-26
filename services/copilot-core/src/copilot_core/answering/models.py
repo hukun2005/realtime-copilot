@@ -37,6 +37,9 @@ class AnswerTask:
     parent_request_id: str | None = None
     quality: dict[str, object] | None = None
     first_token_ms: float | None = None
+    # V2.1：流式风险状态（safe / reviewing / unsupported / failed）与原因。
+    risk: str = "reviewing"
+    risk_reasons: tuple[str, ...] = ()
 
     def next_sequence(self) -> int:
         self.sequence += 1

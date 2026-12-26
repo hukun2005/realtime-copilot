@@ -37,6 +37,20 @@ const ANSWER_STATE_LABELS: Record<string, string> = {
   failed: '失败',
 }
 
+const RISK_LABELS: Record<string, string> = {
+  safe: '已核对',
+  reviewing: '需核实',
+  unsupported: '证据不足',
+  failed: '失败',
+}
+
+const RISK_TONES: Record<string, string> = {
+  safe: 'ok',
+  reviewing: 'warn',
+  unsupported: 'bad',
+  failed: 'bad',
+}
+
 function sync(): void {
   view.value = state.snapshot()
 }
@@ -70,6 +84,9 @@ const questionTypeLabel = computed(
   () => QUESTION_TYPE_LABELS[current.value?.questionType ?? 'general'] ?? current.value?.questionType ?? '通用',
 )
 const answerStateLabel = computed(() => ANSWER_STATE_LABELS[current.value?.state ?? 'idle'] ?? '等待')
+const riskLabel = computed(() => RISK_LABELS[current.value?.risk ?? 'reviewing'] ?? '需核实')
+const riskTone = computed(() => RISK_TONES[current.value?.risk ?? 'reviewing'] ?? 'warn')
+const riskReasons = computed(() => current.value?.riskReasons ?? [])
 const styleLabel = computed(() => answerStyleLabel(view.value.style))
 const fontScale = computed(() => settings.value?.fontScale ?? 1)
 
@@ -286,9 +303,15 @@ onUnmounted(() => {
     <section class="answer-area" data-testid="answer-area">
       <div class="section-head">
         <span>AI 回答</span>
-        <span class="muted">{{ answerStateLabel }}</span>
+        <span class="muted">
+          {{ answerStateLabel }}
+          <span v-if="current" class="pill" :data-tone="riskTone">{{ riskLabel }}</span>
+        </span>
       </div>
       <pre class="answer-text">{{ current?.answer || (current ? '思考中…' : '等待回答…') }}</pre>
+      <p v-if="current && current.risk !== 'safe' && riskReasons.length > 0" class="notice risk">
+        {{ riskReasons.join('；') }}
+      </p>
     </section>
 
     <section class="actions-area" data-testid="actions-area">

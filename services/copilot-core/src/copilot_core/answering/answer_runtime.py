@@ -17,6 +17,13 @@ from .events import RuntimeEvent
 from .models import AnswerTask, TaskState
 from .quality import AnswerQualityChecker, QualityReport, caveat_for
 from .review import ReviewService, ReviewStatus
+from .truthfulness import (
+    RISK_FAILED,
+    RISK_REVIEWING,
+    assess_answer,
+    combine_risk,
+    evaluate_gate,
+)
 
 
 class StreamProvider(Protocol):
@@ -158,6 +165,8 @@ class AnswerRuntime:
                     "question": task.question.text,
                     "questionType": task.question.question_type.value,
                     "status": "running",
+                    # 尚未完成真实性检查前不能标记 safe
+                    "risk": RISK_REVIEWING,
                 },
             )
             if self._reviewer is not None:
@@ -196,6 +205,8 @@ class AnswerRuntime:
             if inspect.isawaitable(context):
                 context = await context
             context = self._enrich_context(task, context)
+            gate = evaluate_gate(context)
+            last_checked_chars = 0
             async with asyncio.timeout(self._timeout_seconds):
                 async for chunk in self._provider.stream(question=task.question, context=context):
                     if not self._is_current(task):
@@ -209,10 +220,36 @@ class AnswerRuntime:
                         )
                         self._first_token_ms.append(task.first_token_ms)
                     task.text += chunk
-                    await self._emit(task, "answer.delta", {"delta": chunk})
+                    # 流式风险检查：轻量确定性扫描（句末标点或每 24 字触发一次，避免每 chunk 全量重扫）
+                    should_check = (
+                        task.risk != "unsupported"
+                        and (
+                            any(mark in chunk for mark in "。！？!?；;\n")
+                            or len(task.text) - last_checked_chars >= 24
+                        )
+                    )
+                    if should_check:
+                        last_checked_chars = len(task.text)
+                        streaming = assess_answer(
+                            task.text, context, streaming=True, gate=gate
+                        )
+                        task.risk = combine_risk(task.risk, streaming.risk)
+                        task.risk_reasons = streaming.reasons
+                    await self._emit(
+                        task,
+                        "answer.delta",
+                        {
+                            "delta": chunk,
+                            "risk": task.risk,
+                            "riskReasons": list(task.risk_reasons),
+                        },
+                    )
             if not self._is_current(task):
                 self._stale_delta_suppressed += 1
                 return
+            final_assessment = assess_answer(task.text, context, streaming=False, gate=gate)
+            final_risk = final_assessment.risk
+            final_reasons = final_assessment.reasons
             if self._quality_checker is not None:
                 report = self._quality_checker.check(task.text, context)
                 if report.risk == "high" and self._quality_reviewer is not None:
@@ -222,10 +259,23 @@ class AnswerRuntime:
                 task.quality = report.to_dict()
                 for issue in report.issues:
                     self._quality_issues[issue] = self._quality_issues.get(issue, 0) + 1
+                final_risk = combine_risk(report.risk_state, final_risk)
+                if not final_reasons and report.issues:
+                    final_reasons = tuple(report.issues)[:6]
                 caveat = caveat_for(report)
                 if caveat:
                     task.text += caveat
-                    await self._emit(task, "answer.delta", {"delta": caveat})
+                    await self._emit(
+                        task,
+                        "answer.delta",
+                        {
+                            "delta": caveat,
+                            "risk": final_risk,
+                            "riskReasons": list(final_reasons),
+                        },
+                    )
+            task.risk = final_risk
+            task.risk_reasons = final_reasons
             self._advance_question(task.question, QuestionState.ANSWERED)
             task.finish(TaskState.COMPLETED)
             self._completed += 1
@@ -233,7 +283,13 @@ class AnswerRuntime:
             await self._emit(
                 task,
                 "answer.completed",
-                {"answer": task.text, "finishReason": "stop", "usage": None},
+                {
+                    "answer": task.text,
+                    "finishReason": "stop",
+                    "usage": None,
+                    "risk": task.risk,
+                    "riskReasons": list(task.risk_reasons),
+                },
             )
         except asyncio.CancelledError:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
@@ -251,25 +307,39 @@ class AnswerRuntime:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
                 self._advance_question(task.question, QuestionState.FAILED)
                 task.error = "timeout"
+                task.risk = RISK_FAILED
+                task.risk_reasons = ()
                 task.finish(TaskState.FAILED)
                 self._failed += 1
                 self._sync_history(task)
                 await self._emit(
                     task,
                     "answer.failed",
-                    {"code": "timeout", "message": "answer generation timed out", "retryable": True},
+                    {
+                        "code": "timeout",
+                        "message": "answer generation timed out",
+                        "retryable": True,
+                        "risk": RISK_FAILED,
+                    },
                 )
         except Exception as error:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
                 self._advance_question(task.question, QuestionState.FAILED)
                 task.error = type(error).__name__
+                task.risk = RISK_FAILED
+                task.risk_reasons = ()
                 task.finish(TaskState.FAILED)
                 self._failed += 1
                 self._sync_history(task)
                 await self._emit(
                     task,
                     "answer.failed",
-                    {"code": task.error, "message": "answer generation failed", "retryable": False},
+                    {
+                        "code": task.error,
+                        "message": "answer generation failed",
+                        "retryable": False,
+                        "risk": RISK_FAILED,
+                    },
                 )
         finally:
             self._handles.pop(task.request_id, None)
@@ -363,6 +433,8 @@ class AnswerRuntime:
                 "chain": chain,
                 "quality": None,
                 "firstTokenMs": None,
+                "risk": task.risk,
+                "riskReasons": list(task.risk_reasons),
                 "createdAt": task.created_at,
             }
         )
@@ -377,6 +449,8 @@ class AnswerRuntime:
                 entry["quality"] = task.quality
                 entry["firstTokenMs"] = task.first_token_ms
                 entry["questionType"] = task.question.question_type.value
+                entry["risk"] = task.risk
+                entry["riskReasons"] = list(task.risk_reasons)
                 return
 
     def history(self, session_id: str, *, limit: int = 10) -> list[dict[str, object]]:
@@ -437,6 +511,8 @@ class AnswerRuntime:
             "answerStyle": task.answer_style,
             "firstTokenMs": task.first_token_ms,
             "quality": task.quality,
+            "risk": task.risk,
+            "riskReasons": list(task.risk_reasons),
         }
 
     def metrics(self) -> dict[str, object]:

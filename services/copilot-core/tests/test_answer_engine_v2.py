@@ -476,6 +476,7 @@ async def test_runtime_timeout_emits_failed_event() -> None:
         "code": "timeout",
         "message": "answer generation timed out",
         "retryable": True,
+        "risk": "failed",
     }
     await runtime.close()
 
