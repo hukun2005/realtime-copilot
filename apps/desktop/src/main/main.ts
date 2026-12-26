@@ -8,6 +8,12 @@ import { CoreConnection } from './core-connection'
 import { readRuntimeFile, resolveRuntimePath, type RuntimeFile } from './runtime-file'
 import { OverlaySettingsStore } from './overlay-settings'
 import { registerOverlayShortcuts, type ShortcutFailure } from './shortcut-registry'
+import {
+  createBoundsStore,
+  restoreOverlayBounds,
+  type BoundsStore,
+  type DisplayArea,
+} from './window-bounds'
 
 /**
  * 渲染进程使用 `copilot://app/` 而不是 `file://`：
@@ -27,6 +33,8 @@ const connection = new CoreConnection()
 let mainWindow: BrowserWindow | null = null
 let overlayWindow: BrowserWindow | null = null
 let settingsStore: OverlaySettingsStore | null = null
+let boundsStore: BoundsStore | null = null
+let boundsTimer: NodeJS.Timeout | null = null
 let disposeShortcuts: (() => void) | null = null
 let pendingShortcutFailures: ShortcutFailure[] = []
 let runtime: RuntimeFile | null = null
@@ -205,13 +213,47 @@ function createWindow(): BrowserWindow {
   return window
 }
 
+function displayAreas(): DisplayArea[] {
+  return screen.getAllDisplays().map((display) => display.workArea)
+}
+
+function primaryDisplayIndex(areas: DisplayArea[]): number {
+  const primary = screen.getPrimaryDisplay().workArea
+  const index = areas.findIndex((area) => area.x === primary.x && area.y === primary.y)
+  return Math.max(0, index)
+}
+
+/** 多显示器/DPI/分辨率变化后，保证悬浮窗仍落在某个可见工作区内。 */
+function ensureOverlayVisible(): void {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return
+  const areas = displayAreas()
+  const current = overlayWindow.getBounds()
+  const next = restoreOverlayBounds(current, areas, primaryDisplayIndex(areas))
+  if (
+    next.x !== current.x ||
+    next.y !== current.y ||
+    next.width !== current.width ||
+    next.height !== current.height
+  ) {
+    overlayWindow.setBounds(next)
+    boundsStore?.save(next)
+  }
+}
+
+function schedulePersistBounds(window: BrowserWindow): void {
+  if (boundsTimer) clearTimeout(boundsTimer)
+  boundsTimer = setTimeout(() => {
+    boundsTimer = null
+    if (window.isDestroyed() || window.isMinimized() || !window.isVisible()) return
+    boundsStore?.save(window.getBounds())
+  }, 400)
+}
+
 function createOverlayWindow(): BrowserWindow {
-  const { width: screenWidth } = screen.getPrimaryDisplay().workAreaSize
+  const areas = displayAreas()
+  const bounds = restoreOverlayBounds(boundsStore?.load() ?? null, areas, primaryDisplayIndex(areas))
   const window = new BrowserWindow({
-    width: 430,
-    height: 620,
-    x: Math.max(20, screenWidth - 460),
-    y: 60,
+    ...bounds,
     show: false,
     frame: false,
     transparent: true,
@@ -232,9 +274,14 @@ function createOverlayWindow(): BrowserWindow {
   window.setAlwaysOnTop(true, 'screen-saver')
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   void window.loadURL(RENDERER_ORIGIN + 'overlay.html')
+  window.on('moved', () => schedulePersistBounds(window))
+  window.on('resized', () => schedulePersistBounds(window))
   window.on('close', (event) => {
     if (isQuitting) return
     event.preventDefault()
+    if (!window.isDestroyed() && !window.isMinimized()) {
+      boundsStore?.save(window.getBounds())
+    }
     window.hide()
     if (settingsStore) {
       applyOverlaySettings(settingsStore.update({ visible: false }))
@@ -374,6 +421,7 @@ void app.whenReady().then(async () => {
   runtime = readRuntimeFile()
   connection.setRuntime(runtime)
   settingsStore = new OverlaySettingsStore(join(app.getPath('userData'), 'overlay-settings.json'))
+  boundsStore = createBoundsStore(join(app.getPath('userData'), 'overlay-window.json'))
   registerIpc()
 
   mainWindow = createWindow()
@@ -389,6 +437,10 @@ void app.whenReady().then(async () => {
   })
   overlayWindow.webContents.on('did-finish-load', () => {
     applyOverlaySettings(settingsStore!.get())
+    if (!disposeShortcuts) {
+      // 页面重载后若快捷键已被释放，按当前设置重新注册，保持生命周期一致。
+      applyShortcuts(settingsStore!.get())
+    }
     if (pendingShortcutFailures.length > 0) {
       overlayWindow?.webContents.send('copilot:overlay-command', {
         kind: 'shortcut-failed',
@@ -423,12 +475,21 @@ void app.whenReady().then(async () => {
     void maybeFinishSmoke()
   })
 
+  const onDisplayChange = (): void => ensureOverlayVisible()
+  screen.on('display-added', onDisplayChange)
+  screen.on('display-removed', onDisplayChange)
+  screen.on('display-metrics-changed', onDisplayChange)
+
   startSmokeWatchdog()
   await connection.connect()
 })
 
 app.on('before-quit', () => {
   isQuitting = true
+  if (boundsTimer) {
+    clearTimeout(boundsTimer)
+    boundsTimer = null
+  }
   disposeShortcuts?.()
   disposeShortcuts = null
 })

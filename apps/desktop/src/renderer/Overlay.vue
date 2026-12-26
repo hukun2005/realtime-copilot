@@ -12,13 +12,14 @@ import {
   answerStyleLabel,
 } from '../shared/overlay'
 import { OverlayState, type OverlayView } from './services/overlay-state'
+import { StatusPoller } from './services/status-poller'
 
 const state = new OverlayState()
 const view = ref<OverlayView>(state.snapshot())
 const settings = ref<OverlaySettings | null>(null)
 const error = ref<string | null>(null)
 const unsubscribers: (() => void)[] = []
-let refreshTimer: number | undefined
+let statusPoller: StatusPoller | undefined
 
 const QUESTION_TYPE_LABELS: Record<string, string> = {
   technical: '技术',
@@ -106,8 +107,11 @@ async function refreshStatus(): Promise<void> {
     state.setCore(snap.core)
     state.setAudio(snap.audio)
     sync()
+    error.value = null
   } catch (cause) {
     error.value = describe(cause)
+    // 继续抛给 StatusPoller，用于统计连续失败并退避重试。
+    throw cause
   }
 }
 
@@ -213,11 +217,20 @@ onMounted(async () => {
   } catch (cause) {
     error.value = describe(cause)
   }
-  await refreshStatus()
+  try {
+    await refreshStatus()
+  } catch {
+    // 首次失败由 StatusPoller 退避重试
+  }
   unsubscribers.push(
     window.copilot.onCoreStatus((status: CoreStatus) => {
+      const wasConnected = state.snapshot().coreConnected
       state.setCore(status)
       sync()
+      if (status.phase === 'connected' && !wasConnected) {
+        // 恢复连接后主动同步一次状态（轮询仅作兜底）
+        void statusPoller?.pollNow()
+      }
     }),
   )
   unsubscribers.push(
@@ -242,13 +255,20 @@ onMounted(async () => {
       void handleCommand(command)
     }),
   )
-  refreshTimer = window.setInterval(() => {
-    void refreshStatus()
-  }, 2500)
+  statusPoller = new StatusPoller(refreshStatus, {
+    baseIntervalMs: 2500,
+    minFailureDelayMs: 1000,
+    maxIntervalMs: 15_000,
+    onError: (cause) => {
+      error.value = describe(cause)
+    },
+  })
+  statusPoller.start()
 })
 
 onUnmounted(() => {
-  if (refreshTimer !== undefined) window.clearInterval(refreshTimer)
+  statusPoller?.stop()
+  statusPoller = undefined
   for (const unsubscribe of unsubscribers.splice(0)) unsubscribe()
 })
 </script>

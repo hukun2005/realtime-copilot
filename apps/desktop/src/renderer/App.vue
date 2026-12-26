@@ -12,6 +12,7 @@ import {
   OVERLAY_ACTIONS,
 } from '../shared/overlay'
 import { AnswerStore, type AnswerSessionState } from './services/answer-store'
+import { StatusPoller } from './services/status-poller'
 
 const snapshot = ref<DesktopSnapshot | null>(null)
 const error = ref<string | null>(null)
@@ -40,7 +41,7 @@ const settingsNotice = ref<string | null>(null)
 let unsubscribeTranscript: (() => void) | undefined
 let unsubscribeAnswer: (() => void) | undefined
 let unsubscribeSettings: (() => void) | undefined
-let refreshTimer: number | undefined
+let statusPoller: StatusPoller | undefined
 let unsubscribe: (() => void) | undefined
 
 const SHORTCUT_LABELS: Record<OverlayAction, string> = {
@@ -158,6 +159,8 @@ async function refresh(): Promise<void> {
     error.value = null
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
+    // 抛给 StatusPoller 以统计连续失败并退避重试
+    throw cause
   }
 }
 
@@ -267,8 +270,12 @@ async function reconnect(): Promise<void> {
 
 onMounted(async () => {
   unsubscribe = window.copilot.onCoreStatus((status) => {
+    const wasConnected = snapshot.value?.core.phase === 'connected'
     if (snapshot.value) {
       snapshot.value.core = status
+    }
+    if (status.phase === 'connected' && !wasConnected) {
+      void statusPoller?.pollNow()
     }
   })
   unsubscribeTranscript = window.copilot.onTranscriptEvent((event) => {
@@ -281,18 +288,24 @@ onMounted(async () => {
   unsubscribeSettings = window.copilot.onOverlaySettings((next: OverlaySettings) => {
     applyOverlaySettings(next)
   })
-  await refresh()
+  try {
+    await refresh()
+  } catch {
+    // 首次失败由 StatusPoller 退避重试
+  }
   await loadResumes()
   await loadOverlaySettings()
-  refreshTimer = window.setInterval(() => {
-    void refresh()
-  }, 2000)
+  statusPoller = new StatusPoller(refresh, {
+    baseIntervalMs: 2000,
+    minFailureDelayMs: 1000,
+    maxIntervalMs: 15_000,
+  })
+  statusPoller.start()
 })
 
 onUnmounted(() => {
-  if (refreshTimer !== undefined) {
-    window.clearInterval(refreshTimer)
-  }
+  statusPoller?.stop()
+  statusPoller = undefined
   unsubscribe?.()
   unsubscribeAnswer?.()
   unsubscribeTranscript?.()
