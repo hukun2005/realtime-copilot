@@ -20,7 +20,7 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| Python（协议 + Core） | `uv run pytest -q` | 591 passed, 3 skipped（V2 阶段三后） |
+| Python（协议 + Core） | `uv run pytest -q` | 596 passed, 3 skipped（V2 阶段四后） |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# 音频进程 | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
@@ -61,8 +61,8 @@
 | 回答控制 API（状态/取消/重新生成/历史） | TESTED | `app.py` | `test_answer_api_v2.py` | `GET /api/answers`、`GET /api/answers/{id}`、`POST .../cancel`、`POST .../regenerate`；无运行时时 503；`GET /api/profile`、`POST /api/resume-projects/{id}/confirm` |
 | 知识库 FTS5 | TESTED | `knowledge/store.py`、`ingest.py` | `test_knowledge.py`、`test_knowledge_api.py`、`test_answer_engine_v2.py` | V2 增加 `search_hybrid` 与 `delete_by_projects`（删简历级联清理知识块）；`/api/knowledge/search` 仍为 FTS 精确检索，RAG 使用 hybrid |
 | 简历解析 PDF/DOCX + 项目提取 | TESTED | `resume/*` | `test_resume*.py`、`test_answer_api_v2.py` | 删除简历已级联清理上传文件（内容哈希命名）与项目知识块；无 LLM 抽取 |
-| GitHub 仓库读取 / 候选匹配 / 关联存储 | TESTED | `github/client.py`、`store.py` | `test_github.py` | 无 Core API、无分析触发、未写入知识库（PR #36 已过期） |
-| 代码分析（Tree 扫描/敏感排除/静态符号/证据报告） | TESTED | `codeintel/*` | `test_codeintel.py` | 无 API 触发、未接入知识库；分析仅为静态符号 |
+| GitHub 仓库读取 / 候选匹配 / 关联存储 | TESTED | `github/client.py`、`store.py`、`analysis.py` | `test_github.py`、`test_github_analysis.py` | V2 已补 Core API：`POST /api/github/links`（DISCOVERED）、`GET /api/github/links`、`POST /api/github/analyze`；commit sha 固定 + 只读公开内容；真实 GitHub 网络调用未在本次环境验证（用 MockTransport 测试） |
+| 代码分析（Tree 扫描/敏感排除/静态符号/证据报告） | TESTED | `codeintel/*`、`github/analysis.py`、`knowledge/ingest.py` | `test_codeintel.py`、`test_github_analysis.py` | V2 已接入知识库（旧仓库块先清理，避免旧提交残留/重复；新增 `repository_overview` 摘要块）；结果显式区分 facts / inferences / needsUserConfirmation；仅静态符号分析，无 LLM 语义分析 |
 | 评测：CER/WER、检测标注集、延迟统计 | TESTED | `evaluation/*`、`evaluation/dataset` | `test_eval_*.py`、`test_answer_v2_eval.py`、`test_asr_v2.py` | V2 新增 `answer_v2.jsonl`（19 条，覆盖技术/项目/追问/缺证据/简历与 GitHub 不一致/混合/长问题/模糊/HR/行为/系统设计/算法/英文/代码）、`term_accuracy`（技术术语识别准确率）、`partial_stability`（Partial 稳定性）；真实会议语料评测仍 BLOCKED |
 | SQLite 迁移 v1–v7 | TESTED | `storage/db.py` | `test_storage.py` | v7：`resume_projects.user_confirmed` |
 | 日志脱敏 / 运行文件加固 | TESTED | `logging_setup.py`、`security.py` | `test_logging.py`、`test_security.py` | — |
@@ -114,7 +114,7 @@
 2. ~~双来源问题检测策略：默认仅 loopback（面试官）触发回答~~（阶段三已交付）。
 3. ASR 术语表/重试/延迟统计/Partial 稳定性与术语准确率已交付；剩余：ASR 成本（token/计费）统计、真实会议录音评测与 30 分钟稳定性（BLOCKED）。
 4. ~~RAG：Hybrid 检索、去重、置信度、过滤低相关结果~~（已交付）；向量语义检索未做。
-5. GitHub 分析 API 与知识库写入（代码事实 / 模型推断 / 待用户确认分离）——个人资料模型已区分 CODE_INFERRED，但 GitHub 分析仍未接 API/知识库写入（阶段四）。
+5. ~~GitHub 分析 API 与知识库写入（代码事实 / 模型推断 / 待用户确认分离）~~（阶段四已交付并 TESTED；真实 GitHub 网络调用与 LLM 语义分析未做）。
 6. 桌面悬浮窗与快捷键、隐私保护；API Key 安全存储（阶段五）。
 7. 性能基准（首 Token P50/P95、取消延迟、旧答案覆盖 0 次）与安全数据治理（简历删除清理已交付；基准报告/导出/自动清理待做）。
 8. 真实环境验收清单执行（需 Key 与实机条件，当前 BLOCKED）。

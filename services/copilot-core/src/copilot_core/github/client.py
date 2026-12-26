@@ -86,6 +86,12 @@ class GitHubClient:
                 break
         return repos
 
+    async def get_commit_sha(self, owner: str, repo: str, ref: str) -> str:
+        data = await self._get(f"/repos/{owner}/{repo}/commits/{ref}")
+        if not isinstance(data, dict) or not isinstance(data.get("sha"), str):
+            raise GitHubError("invalid_response")
+        return str(data["sha"])
+
     async def get_tree(self, owner: str, repo: str, ref: str) -> tuple[list[dict[str, object]], bool]:
         data = await self._get(f"/repos/{owner}/{repo}/git/trees/{ref}", params={"recursive": "1"})
         if not isinstance(data, dict):

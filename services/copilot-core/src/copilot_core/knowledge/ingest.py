@@ -83,6 +83,37 @@ def chunks_from_report(report: AnalysisReport, *, project_id: str, repository_id
     return chunks
 
 
+def analysis_summary_chunk(
+    report: AnalysisReport,
+    *,
+    project_id: str,
+    repository_id: str,
+) -> KnowledgeChunk:
+    """仓库分析摘要块：概览 + 技术栈 + 架构推断 + 潜在面试问题（均为代码静态推断）。"""
+    parts = [
+        f"仓库: {report.repository}",
+        f"概览: {report.overview[:300]}",
+        f"技术栈: {', '.join(report.tech_stack) or 'UNKNOWN'}",
+        f"架构(推断): {report.sections.get('architecture', 'UNKNOWN')[:300]}",
+        f"API: {report.sections.get('api', 'UNKNOWN')}",
+        f"数据模型: {report.sections.get('data_models', 'UNKNOWN')}",
+        f"潜在面试问题: {report.sections.get('interview_questions', 'UNKNOWN')[:300]}",
+    ]
+    return KnowledgeChunk(
+        chunk_id=_chunk_id(repository_id, report.commit_sha, "summary"),
+        project_id=project_id,
+        repository_id=repository_id,
+        commit_sha=report.commit_sha,
+        source_type="analysis",
+        file_path="overview",
+        language="",
+        symbol_name="repository_overview",
+        start_line=0,
+        end_line=0,
+        content="\n".join(parts),
+    )
+
+
 def technical_chunk(*, topic: str, content: str, project_id: str = "", repository_id: str = "") -> KnowledgeChunk:
     return KnowledgeChunk(
         chunk_id=_chunk_id("technical", topic, content),

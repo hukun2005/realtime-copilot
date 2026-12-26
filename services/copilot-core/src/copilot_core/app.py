@@ -28,6 +28,14 @@ from .audio import AudioHub
 from .capture import CaptureController
 from .config import AppConfig
 from .detection import QuestionEngine
+from .github import (
+    GitHubClient,
+    GitHubError,
+    GitHubStore,
+    analyze_github_repository,
+    parse_target,
+    project_exists,
+)
 from .knowledge import KnowledgeStore, build_profile
 from .logging_setup import get_logger
 from .memory import process_memory
@@ -471,6 +479,84 @@ def create_app(
         if profile is None:
             raise HTTPException(status_code=404, detail="no_active_resume")
         return profile.to_dict()
+
+    def _github_client() -> GitHubClient:
+        return GitHubClient(token=os.environ.get("GITHUB_TOKEN") or None)
+
+    @app.get("/api/github/links")
+    def github_links(
+        project_id: str,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        return {"items": GitHubStore(app.state.db).links(project_id)}
+
+    @app.post("/api/github/links")
+    async def link_github_repository(
+        payload: dict[str, Any],
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        project_id = str(payload.get("projectId") or "").strip()
+        if not project_id:
+            raise HTTPException(status_code=400, detail="project_required")
+        if not project_exists(app.state.db, project_id):
+            raise HTTPException(status_code=404, detail="project_not_found")
+        target = parse_target(
+            full_name=payload.get("fullName") or None,
+            repo_url=payload.get("repoUrl") or None,
+        )
+        if target is None:
+            raise HTTPException(status_code=400, detail="invalid_repository")
+        client = _github_client()
+        try:
+            repository = await client.get_repo(*target)
+        except GitHubError as error:
+            raise HTTPException(status_code=502, detail=error.code) from error
+        finally:
+            await client.close()
+        store = GitHubStore(app.state.db)
+        repository_id = store.upsert_repository(repository)
+        store.link(
+            project_id=project_id,
+            repository_id=repository_id,
+            score=0.0,
+            reason="manual_link",
+            state="DISCOVERED",
+        )
+        return {"repositoryId": repository_id, "links": store.links(project_id)}
+
+    @app.post("/api/github/analyze")
+    async def analyze_github(
+        payload: dict[str, Any],
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        """静态分析 GitHub 仓库并写入知识库；只读公开内容，不执行代码。"""
+        project_id = str(payload.get("projectId") or "").strip()
+        if not project_id:
+            raise HTTPException(status_code=400, detail="project_required")
+        target = parse_target(
+            full_name=payload.get("fullName") or None,
+            repo_url=payload.get("repoUrl") or None,
+        )
+        if target is None:
+            raise HTTPException(status_code=400, detail="invalid_repository")
+        client = _github_client()
+        try:
+            return await analyze_github_repository(
+                client=client,
+                connection=app.state.db,
+                project_id=project_id,
+                full_name=payload.get("fullName") or None,
+                repo_url=payload.get("repoUrl") or None,
+                ref=payload.get("ref") or None,
+            )
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except GitHubError as error:
+            raise HTTPException(status_code=502, detail=error.code) from error
+        finally:
+            await client.close()
 
     @app.get("/api/asr/revisions")
     def asr_revisions(

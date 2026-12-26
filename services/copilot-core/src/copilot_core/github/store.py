@@ -54,6 +54,12 @@ class GitHubStore:
             (project_id, repository_id, state, score, reason, _now_ms()),
         )
 
+    def set_commit_sha(self, repository_id: str, commit_sha: str) -> None:
+        self._connection.execute(
+            "UPDATE repositories SET commit_sha=?, updated_at=? WHERE id=?",
+            (commit_sha, _now_ms(), repository_id),
+        )
+
     def set_state(self, *, project_id: str, repository_id: str, state: str) -> None:
         if state not in STATES:
             raise ValueError(f"invalid state: {state}")
