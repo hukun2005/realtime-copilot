@@ -525,3 +525,18 @@ Windows 专属测试（L2 的 WASAPI 部分、L4 的 UI）只在 Windows runner 
 | 引用 | chunk/repo/commit/file/start/end/symbol 真实 |
 | 过滤 | 只检索指定项目 |
 | 降级 | 无命中 missing，不伪造证据 |
+
+### V2.1 新增测试与门禁
+
+| 范围 | 命令 | 断言要点 |
+|---|---|---|
+| 运行时治理 / 内存 | `uv run pytest -q services/copilot-core/tests/test_runtime_governance.py` | 有界统计容量、会话 LRU 不淘汰活动任务、release_session、20 连问、取消+重生成、多会话隔离、乱序 Provider、超时 |
+| 回答真实性 | `uv run pytest -q services/copilot-core/tests/test_truthfulness_v2.py` | A/B/C/D/NONE 门禁、流式风险不提前 safe、无证据个人陈述 unsupported + caveat、B 级 reviewing、失败 failed、数据集指标 |
+| ASR V2.1 | `uv run pytest -q services/copilot-core/tests/test_asr_v21.py` | 术语/数字规范化与版本保护、final 去重/冲突、partial 稳定性、数字准确率、final_stability、Provider 对比框架 |
+| 实时链路 | `uv run pytest -q services/copilot-core/tests/test_realtime_v21.py` | 固定/自适应 VAD 句尾、过期片段丢弃、延迟分解字段、partial 预览不落库、重复问题去重 |
+| 桌面轮询/窗口 | `pnpm -C apps/desktop test` | 轮询防重入、退避与成功恢复、stop 清理、多显示器/分辨率越界恢复、悬浮窗 Map/generations 清理、风险徽标 |
+| 压力与资源 | `uv run pytest -q services/copilot-core/tests/test_stress_v21.py`；`uv run python scripts/stress_runtime.py --minutes 30 --output ...` | 180 问题/2000 状态更新/取消/重生成/超时/SQLite 锁竞争、有界结构与无残留句柄；长时运行采样 RSS/CPU/任务数 |
+| RAG 评测 | `uv run python scripts/evaluate_rag.py --output evaluation/reports/rag-v2.json`；`test_rag_v21.py` | Recall@K/P@K/MRR/证据相关性/错误证据率/无证据识别率；噪声词、路径召回、去重、引用行号 |
+| 安全与数据生命周期 | `uv run pytest -q services/copilot-core/tests/test_security_v21.py` | 不可信内容标签转义与包裹、日志脱敏、删除简历级联清理仓库/快照/报告/知识块、一键清空内存与 stale active_resume_id |
+
+**CI 门禁原则**：不得跳过失败测试、不得降低断言、不得用 Mock 冒充真实环境；真实 Key/实机项在 `docs/PROJECT_STATUS.md` 标 BLOCKED。

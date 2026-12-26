@@ -149,6 +149,13 @@ class QuestionEngine:
     def cancel_all(self) -> int:
         return self.store.cancel_all()
 
+    def clear(self) -> None:
+        """清空内存中的问题/转写/追问上下文（一键清空用户数据时调用）。"""
+        self.store.clear()
+        self.transcripts.reset(self.transcripts.generation)
+        self.resolver.clear()
+        self.last_error = None
+
     def metrics(self) -> dict[str, object]:
         current = self.store.current()
         history = self.store.history()

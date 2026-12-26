@@ -63,3 +63,33 @@ pnpm -C apps/desktop build
 - **30 分钟采集稳定性与内存/CPU 曲线**：BLOCKED（需 Windows 实机音频设备人工操作）；`docs/ACCEPTANCE_V2.md` 提供验收步骤。
 - **RAG 并行检索 / 语义检索**：未做（当前本地 FTS5 + LIKE hybrid 已满足单次检索毫秒级；无本地 embedding 服务，不引入外部付费依赖）。
 - **SQLite 查询优化**：当前知识块规模小，未做额外索引/分页优化；需在真实数据量下再评估。
+
+## 5. V2.1 性能与资源治理
+
+### 5.1 运行时内存与并发治理（TESTED）
+- `AnswerRuntime`：`_first_token_ms` / `_cancel_latency_ms` 改为 `deque(maxlen=stats_window=200)`；会话索引 `max_sessions=32`（LRU 淘汰非活跃会话）；`cleanup()` 修正映射误删；`cancel/close/cleanup` 回收已完成/取消句柄（修复首次调度前取消导致的 `_handles` 泄漏）；`metrics()` 暴露 `firstTokenCapacity/cancelCapacity/trackedSessions/historySessions`。
+- `AsrManager`：final 去重表 FIFO 上限 512；修订记录 `deque(maxlen=50)`；延迟/排队样本上限 200；过期片段直接丢弃（`expiredSegments`）。
+- 桌面 `OverlayState`：历史上限 20、`questions` Map 与 `generations` 同步清理；轮询防重入 + 退避（1s→2s→4s→8s→15s 封顶，成功后恢复基础间隔）。
+
+### 5.2 压力测试结果（模拟 Provider，非真实 LLM/ASR）
+- CI 快速压测（`test_stress_v21.py`）：180 问题 + 2000 状态更新 + 6 会话（runtime max_sessions=4）+ 取消/重生成/会话释放/Provider 超时/SQLite 锁竞争；断言 `trackedTasks ≤ 24`、`trackedSessions ≤ 4`、`historySessions ≤ 4`、统计样本不超容量、`oldAnswerOverwrites=0`、无残留句柄、SQLite 正常。
+- 30 分钟压力测试（2026-12-26 22:34–23:04，模拟 Provider，Windows 本机）：`scripts/stress_runtime.py --minutes 30 --questions-per-minute 120 --state-updates 10000 --sample-interval 10`，报告 `docs/reports/stress-30m.json`（178 采样点）：时长 1800.06s；提交 3600 问题（120/min 节流）、3535 次 Provider 调用（completed 3212 / cancelled 276 / failed 323，含每 11 题模拟超时）、10000 次状态更新、3600 次 SQLite 写入 + 1 次预期内锁竞争探测；RSS 基线 55.5 MB → 最终 49.2 MB（峰值 55.9 MB，增长 -6.3 MB）；结束时 trackedTasks=20、trackedSessions=4、historySessions=4、firstToken/cancel 样本均封顶 200；`oldAnswerOverwrites=0`、`noLingeringHandles=true`、`sqliteOk=true`，总判定 passed。**真实 Electron/C# 进程内存、真实音频设备与真实 Provider 网络行为仍 BLOCKED；60/120 分钟未在实机执行。**
+
+### 5.3 延迟分解（Segment 模式）
+- `AsrManager.snapshot().latencyBreakdown`：`queueP50Ms/queueP95Ms`（VAD 产出→ASR 开始）与 `asrP50Ms/asrP95Ms`（ASR 开始→Final）；`expiredSegments` 记录丢弃的过旧片段。
+- 完整链路（音频输入→VAD→Segment→ASR→问题识别→回答触发）在真实环境的分段延迟仍 BLOCKED（无真实音频/Key）。
+
+### 5.4 RAG 检索评测（K=6，临时 SQLite + 评测语料）
+| 指标 | 数值 |
+|---|---|
+| Recall@6 | 0.95 |
+| Precision@6 | 0.2667 |
+| MRR | 1.0 |
+| 证据相关性 | 0.6957 |
+| 错误证据率 | 0.3043 |
+| 无证据识别率 | 1.0 |
+
+报告：`evaluation/reports/rag-v2.json`。仅代表脱敏示例语料；真实用户资料 BLOCKED。
+
+### 5.5 回答真实性评测（确定性启发式，非语义 LLM 评审）
+`evaluation/dataset/truthfulness_v2.jsonl`（11 条）+ `tests/test_truthfulness_v2.py`：验证证据等级门禁、流式风险不提前标 safe、无证据个人陈述判 unsupported 并给 caveat、B 级 reviewing、失败 failed。真实 LLM 生成文本的无证据编造率需真实 Key 回填（BLOCKED），当前指标为确定性检查器在评测集上的表现，不代表真实模型整体编造率。

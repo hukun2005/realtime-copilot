@@ -140,6 +140,11 @@ class QuestionStore:
         question.transition(target)
         return question
 
+    def clear(self) -> None:
+        """清空内存中的问题与历史（用于一键清空用户数据）。"""
+        self._questions.clear()
+        self._current = None
+
     def cancel_all(self, *, except_states: tuple[QuestionState, ...] = (QuestionState.ANSWERED,)) -> int:
         cancelled = 0
         for question in self._questions.values():

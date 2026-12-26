@@ -653,3 +653,18 @@ signtool verify /pa /v .artifacts/RealTimeCopilot-Setup.exe
 4. 不引入密钥、音频样本、真实会议内容进仓库。
 5. 不修改 DeepSeek Harness 仓库源码；bridge 通过 peer 依赖与公开插件契约工作。
 6. 已知限制写进对应文档的"限制"小节，而不是留在口头。
+
+---
+
+## V2.1 专项实施记录（2026-12-26）
+
+| 阶段 | 范围 | 状态 | 证据 |
+|---|---|---|---|
+| 一 | overlay-state Map/generations 清理；AnswerRuntime 有界统计/会话 LRU/句柄回收；竞态与取消测试 | TESTED | `apps/desktop/tests/overlay-state.test.ts`、`test_runtime_governance.py` |
+| 二 | 证据等级 A/B/C/D/NONE 门禁、流式风险状态、结构化质量评分、真实性评测集 | TESTED（真实 LLM 效果 BLOCKED） | `answering/truthfulness.py`、`test_truthfulness_v2.py`、`evaluation/dataset/truthfulness_v2.jsonl` |
+| 三 | ASR 术语表扩展、中文数字/时间/日期/版本规范化、final 去重与 partial 稳定性、Provider 对比框架 | TESTED（真实 Provider/真人语音 BLOCKED） | `asr/numbers.py`、`asr/glossary.py`、`test_asr_v21.py` |
+| 四 | 延迟分解（排队/ASR）、过期片段丢弃、可选自适应 VAD 句尾、partial 只读预览、重复问题去重 | TESTED（真实音频 BLOCKED） | `asr/vad.py`、`asr/manager.py`、`test_realtime_v21.py` |
+| 五 | 轮询防重入与退避、多显示器窗口位置恢复、快捷键生命周期、重连同步 | TESTED（Electron/多屏/共享保护实机 BLOCKED） | `status-poller.ts`、`window-bounds.ts`、桌面 51 tests |
+| 六 | 长时间运行压力测试核心与 CLI、资源采样、句柄泄漏修复 | TESTED（模拟 Provider；实机/真实 Provider BLOCKED） | `copilot_core/stress.py`、`scripts/stress_runtime.py`、`test_stress_v21.py` |
+| 七 | RAG 评测集与指标、噪声词/路径召回/字段重排/去重/引用排序 | TESTED（真实用户语料 BLOCKED） | `evaluation/rag.py`、`evaluation/dataset/rag_v2.jsonl`、`test_rag_v21.py` |
+| 八 | Prompt Injection 不可信内容包裹、删除简历级联仓库清理、一键清空内存状态、文档统一 | TESTED | `test_security_v21.py`、`SECURITY.md`、`docs/PROJECT_STATUS.md` |

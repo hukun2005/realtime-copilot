@@ -452,6 +452,14 @@ def create_app(
             raise HTTPException(status_code=404, detail="resume_not_found")
         # 级联清理：项目知识块 + 上传的原始文件（若没有其他简历引用同一文件哈希）。
         KnowledgeStore(app.state.db).delete_by_projects(project_ids)
+        # V2.1：清理因删除简历而失去项目关联的 GitHub 仓库及其知识块/快照/分析报告（外键级联）。
+        github_store = GitHubStore(app.state.db)
+        orphans = github_store.orphan_repository_ids()
+        if orphans:
+            knowledge_store = KnowledgeStore(app.state.db)
+            for repository_id in orphans:
+                knowledge_store.delete_by_repository(repository_id)
+            github_store.delete_repositories(orphans)
         if not any(other.file_hash == resume.file_hash for other in store.list()):
             target = data_dir / "resumes" / f"{resume.file_hash[:16]}_{resume.file_name}"
             target.unlink(missing_ok=True)
@@ -518,11 +526,11 @@ def create_app(
         }
 
     @app.delete("/api/data")
-    def delete_user_data(
+    async def delete_user_data(
         confirm: bool = False,
         _: None = Depends(require_resume_token),
     ) -> dict[str, Any]:
-        """清空本机全部用户数据（必须显式 confirm=true）；保留 settings 与 schema 元数据。"""
+        """清空本机全部用户数据（必须显式 confirm=true）；保留其余设置与 schema 元数据。"""
         if not confirm:
             raise HTTPException(status_code=400, detail="confirm_required")
         db = app.state.db
@@ -540,6 +548,8 @@ def create_app(
         ):
             cursor = db.execute(f"DELETE FROM {table}")  # 表名来自固定白名单
             deleted[table] = int(cursor.rowcount)
+        # 清除可能指向已删除简历的 active_resume_id，避免遗留失效关联。
+        db.execute("DELETE FROM settings WHERE key='active_resume_id'")
         files_removed = 0
         directory = data_dir / "resumes"
         if directory.is_dir():
@@ -547,7 +557,15 @@ def create_app(
                 if item.is_file():
                     item.unlink(missing_ok=True)
                     files_removed += 1
-        return {"deleted": deleted, "filesRemoved": files_removed}
+        # V2.1：同步清空内存中的问题/转写/回答历史，避免只清数据库而内存仍保留敏感文本。
+        app.state.detection.clear()
+        runtime = getattr(app.state, "answer_runtime", None)
+        if runtime is not None and hasattr(runtime, "clear_all"):
+            await runtime.clear_all()
+        handler = getattr(app.state, "transcript_handler", None)
+        if handler is not None and handler.active:
+            await handler.stop(reason="data_cleared")
+        return {"deleted": deleted, "filesRemoved": files_removed, "memoryCleared": True}
 
     def _github_client() -> GitHubClient:
         return GitHubClient(token=os.environ.get("GITHUB_TOKEN") or None)

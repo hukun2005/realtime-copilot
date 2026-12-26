@@ -1,8 +1,8 @@
 # RealTime Copilot 项目状态（唯一事实入口）
 
-> 更新：2026-12-26（V2.0 阶段一至阶段九已合并到 main；合并后复验：Python 611 passed / 3 skipped，ruff 通过，桌面 33 passed）。
+> 更新：2026-12-26（V2.1 阶段一至阶段八已分阶段 PR 交付，**未合并**，等待审查；V2.0 全部能力已在 main）。
 > 本文件是功能完成度的统一入口；README / TEST_PLAN / IMPLEMENTATION_PLAN 中的状态以本文件为准。
-> 配套文档：[AUDIT_V2.md](AUDIT_V2.md)（审计）、[PERFORMANCE.md](PERFORMANCE.md)（性能基线）、[ACCEPTANCE_V2.md](ACCEPTANCE_V2.md)（Windows 实机验收清单）。
+> 配套文档：[AUDIT_V2.md](AUDIT_V2.md)（审计，含 V2.1 缺陷清单）、[PERFORMANCE.md](PERFORMANCE.md)（性能/资源/评测）、[ACCEPTANCE_V2.md](ACCEPTANCE_V2.md)（Windows 实机验收清单）、[DELIVERY_V2_1.md](DELIVERY_V2_1.md)（V2.1 最终交付报告）。
 
 ## 1. 状态定义
 
@@ -25,7 +25,7 @@
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# 音频进程 | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
-| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 33 passed（含悬浮窗 14 个新测试，main 已合并 PR #53） |
+| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 33 passed（含悬浮窗 14 个新测试，main 已合并 PR #53）；V2.1 分支为 **51 passed** |
 | 类型检查 | `pnpm -r --if-present run typecheck` | 通过 |
 
 ## 3. 功能状态清单
@@ -128,3 +128,33 @@
 7. ~~性能基准与安全数据治理~~（阶段六：本地性能基线与报告 `docs/PERFORMANCE.md`、`GET /api/data/export`、`DELETE /api/data?confirm=true` 已 TESTED）；剩余：真实延迟基准（BLOCKED）、数据自动清理策略、桌面端导出/清空入口、ASR 成本统计。
 8. 真实环境验收清单（`docs/ACCEPTANCE_V2.md` 17 项）执行：需 Key 与 Windows 实机条件，当前 BLOCKED。
 9. 桌面主窗口 GitHub / 代码分析 / 知识库页面仍为占位；Electron 打包发布（P10）未开始。
+
+## 6. V2.1 专项状态（2026-12-26，堆叠 PR 未合并）
+
+> 以下为 V2.1 分支（PR8 含全部前序堆叠提交）的验证结果；V2.0 main 基线仍见第 2 节。
+> V2.1 基线：Python **659 passed / 3 skipped**，ruff All checks passed；桌面 **51 passed**（9 文件），typecheck/build 通过；协议 35 passed（未改动协议生成产物）；C# 91 passed（基线，未改动 C#）。
+
+### 6.1 V2.1 功能状态
+
+| 功能 | 状态 | 实现位置 | 测试 / 证据 | 备注 |
+|---|---|---|---|---|
+| 悬浮窗历史 Map/generations 内存清理 | TESTED | `apps/desktop/src/renderer/services/overlay-state.ts` | `overlay-state.test.ts`（100/1000/10000、当前项保护、reset） | 修复先截断后清理导致永不释放 |
+| AnswerRuntime 有界统计/会话回收/句柄回收/去重 | TESTED | `answering/answer_runtime.py` | `test_runtime_governance.py`、`test_realtime_v21.py`、`test_stress_v21.py` | 修复 `_handles` 残留与 cleanup 误删映射 |
+| 证据等级门禁 A/B/C/D/NONE + 流式风险状态 + 结构化质量评分 | TESTED（真实 LLM BLOCKED） | `answering/truthfulness.py`、`quality.py`、`answer_runtime.py`、`detection/answer.py`、协议 `AnswerRisk` | `test_truthfulness_v2.py`、`evaluation/dataset/truthfulness_v2.jsonl`、`overlay-state.test.ts` | 流式 started 固定 `reviewing`；`technicalRisk=0` 附 `technical_not_checked` 警告；确定性启发式不等价语义核查 |
+| ASR 术语表/数字规范化/final 去重/partial 稳定性/Provider 对比框架 | TESTED（真实 Provider/真人语料 BLOCKED） | `asr/glossary.py`、`asr/numbers.py`、`asr/manager.py`、`evaluation/metrics.py` | `test_asr_v21.py` | 数字规范化保留原文与修订原因；版本号/惯用语保护 |
+| 实时链路延迟分解/过期片段/自适应 VAD/partial 预览/重复问题去重 | TESTED（真实音频 BLOCKED） | `asr/vad.py`、`asr/manager.py`、`detection/engine.py`、`answering/answer_runtime.py` | `test_realtime_v21.py` | 自适应 VAD 默认关闭；持续流式 Provider 未接入 |
+| 桌面轮询防重入/退避/多显示器窗口恢复/快捷键生命周期 | TESTED（Electron/多屏/共享实机 BLOCKED） | `status-poller.ts`、`window-bounds.ts`、`Overlay.vue`、`App.vue`、`main.ts` | `status-poller.test.ts`、`window-bounds.test.ts` | 复用既有 `CoreConnection` 重连状态机 |
+| 长时间运行压力测试与资源采样 | TESTED（模拟 Provider 30 分钟 passed）；实机 BLOCKED | `copilot_core/stress.py`、`scripts/stress_runtime.py` | `test_stress_v21.py`、`docs/reports/stress-30m.json` | 30 分钟：3600 问题/10000 状态更新，RSS 55.5→49.2 MB（峰值 55.9），任务/会话/统计有界，无残留句柄；不代表真实 Electron/C#/Provider |
+| RAG 评测集/指标与 Hybrid 检索优化 | TESTED（真实用户语料 BLOCKED） | `evaluation/rag.py`、`knowledge/text.py`、`knowledge/store.py`、`rag/context.py` | `test_rag_v21.py`、`evaluation/reports/rag-v2.json` | Recall@6 0.95 / MRR 1.0 / 错误证据率 0.3043 / 无证据识别率 1.0 |
+| Prompt Injection 不可信输入隔离 | TESTED（真实模型抵抗力 BLOCKED） | `detection/answer.py` | `test_security_v21.py` | 标签转义 + 包裹 + 系统规则 |
+| 用户资料删除生命周期与一键清空内存状态 | TESTED | `app.py`、`resume/store.py`、`github/store.py`、`detection/*`、`answering/answer_runtime.py` | `test_security_v21.py`、`test_data_governance.py` | 删除简历级联清理孤儿仓库/快照/报告/知识块；清空含内存状态与 stale active_resume_id |
+| API Key 安全存储（safeStorage/DPAPI） | NOT_STARTED / BLOCKED | — | — | 当前仅环境变量读取、不落盘、不入日志；实机凭据存储未做 |
+| 真实 Windows 验收（V2.1 追加项 18–27） | BLOCKED | `docs/ACCEPTANCE_V2.md` | — | 真实 Key、真人语料、Electron 实机、多显示器/DPI、屏幕共享、设备热插拔、30/60/120 分钟真实采集 |
+
+### 6.2 V2.1 分阶段 PR（均未合并，等待用户授权）
+
+PR1 缺陷复核与内存治理 → PR2 AI 回答真实性 → PR3 ASR 精度 → PR4 实时链路 → PR5 Electron 稳定性 → PR6 长时运行压力测试 → PR7 RAG 评测 → PR8 数据安全/文档/验收。每个 PR 正文含目标、修改文件、核心实现、测试结果、未完成/BLOCKED、风险说明；**未经授权未合并任何 PR，未强推 main**。
+
+### 6.3 V2.1 文档统一说明
+- `README.md`、`IMPLEMENTATION_PLAN.md`、`TEST_PLAN.md`、`SECURITY.md`、`docs/PROJECT_STATUS.md`、`docs/AUDIT_V2.md`、`docs/PERFORMANCE.md`、`docs/ACCEPTANCE_V2.md` 已同步 V2.1；修正 `SECURITY.md` 中“API Key 由 safeStorage 持有”的不实描述（实际为环境变量，safeStorage NOT_STARTED）。
+- 所有测试数、状态与源码路径对应；模拟 Provider/合成语音结果均明确标注，不写作真实环境验证。

@@ -131,3 +131,21 @@
 | PR 6 | 安全治理 + 性能基准 + 集成测试与验收 | 简历删除级联清理、数据导出/清理、性能基准（首 Token P50/P95、取消延迟、旧答案覆盖 0 次）、端到端 mock 测试、Windows 真实验收清单与 BLOCKED 记录 |
 
 > 说明：PR 编号按实际执行顺序可能合并（例如回答引擎与个人资料模型可同 PR），但每个 PR 范围独立可审查。
+
+## 8. V2.1 源码级缺陷复核（2026-12-26）
+
+基于最新 main（V2.0 已合并）重新读取源码确认，以下缺陷均先有代码证据再修复：
+
+| # | 文件 / 函数 | 问题 | 触发条件 / 影响 | 修复 | 测试 |
+|---|---|---|---|---|---|
+| 1 | `apps/desktop/src/renderer/services/overlay-state.ts` `pushQuestions/evict` | 先 `slice(0,HISTORY_LIMIT)` 再 `slice(HISTORY_LIMIT)` 清理 → 清理集合永远为空，`questions` Map 永不释放；`generations` 不清理 | 长时间面试连续提问/多会话切换内存持续增长 | 截断前取出溢出 ID 并同步从 Map 删除；保留当前问题；`reset()`/`sizes()`；generations 按历史引用裁剪 | `overlay-state.test.ts`（100/1000/10000 参数化、当前项保护、generations、reset） |
+| 2 | `answering/answer_runtime.py` `_first_token_ms/_cancel_latency_ms/_tasks/_generations/_history/_question_requests/_handles` | 性能统计列表无界；会话与任务映射无回收；`cleanup()` 误删重新生成后的新映射；任务首次调度前被取消时协程不进入 finally 导致 `_handles` 残留 | 长时运行内存增长/句柄泄漏 | `deque(maxlen=stats_window)`；会话 LRU `max_sessions`；`release_session`；cleanup 仅当映射仍指向该任务才删；cancel/close/cleanup 回收已完成句柄 | `test_runtime_governance.py`、`test_stress_v21.py` |
+| 3 | `answering/answer_runtime.py` `submit_question` | 仅按 question.id 去重，ASR 重复 final 生成新 id 会重复生成答案 | 重复 final/重复提交浪费 LLM 调用并覆盖当前答案 | 同会话 8s 窗口内相同规范化文本复用原 requestId（有界 64 条） | `test_realtime_v21.py` |
+| 4 | `knowledge/text.py` `query_terms`；`knowledge/store.py` `search_hybrid` | 中文二元组跨停用词边界产生噪声词稀释覆盖率；LIKE 不查 `file_path` 且无排序/候选过小；无字段权重与内容去重 | 代码路径/文件名类问题漏召回、重复块占位、排名不稳 | 停用词位置掩码跳过噪声二元组；LIKE 增加 file_path + 确定性排序 + 候选上限 80；字段命中权重；内容去重 | `test_rag_v21.py`、`evaluation/reports/rag-v2.json` |
+| 5 | `rag/context.py` `build_rag_context` | 两路检索未按得分合并，技术知识总排在项目证据后；未做内容级去重 | 引用顺序偏差 | 按 score 降序合并 + 内容去重 | `test_rag_v21.py` |
+| 6 | `apps/desktop/src/renderer/Overlay.vue` / `App.vue` | `setInterval` 无防重入、无退避；Core 不可用时固定频率持续请求 | 请求重叠、断线时无界重试 | `StatusPoller` 防重入 + 指数退避封顶 + stop 清理 + 恢复连接主动同步 | `status-poller.test.ts` |
+| 7 | `apps/desktop/src/main/main.ts` | 悬浮窗位置未持久化/不随显示器变化恢复 | 切换显示器/分辨率变化后窗口丢失 | `window-bounds.ts` 持久化与越界恢复、显示器事件监听 | `window-bounds.test.ts` |
+| 8 | `app.py` `delete_resume` / `delete_user_data` | 删除简历后孤儿 GitHub 仓库/快照/分析报告未清理；一键清空只清 SQLite，内存问题/回答历史仍在，`active_resume_id` 残留 | 删除不完整、隐私残留 | 级联清理孤儿仓库及知识块（外键清理快照/报告）；清空内存检测/回答/转写并清理 stale 设置 | `test_security_v21.py` |
+| 9 | `detection/answer.py` `build_answer_messages` | 外部资料未用显式不可信边界包裹/伪标签未转义 | Prompt Injection 风险（简历/README/GitHub 内容含指令） | `sanitize_untrusted` 去控制字符/转义标签；`<untrusted_evidence>/<untrusted_profile>` 包裹；系统规则明确不可执行资料中指令 | `test_security_v21.py` |
+| 10 | `asr/manager.py` final 处理 | 重复 final 会重复广播；partial 抖动无度量；数字修订未记录 | 重复事件/稳定性不可测 | 相同 segment+文本静默去重、冲突报 `asr_segment_conflict`；partial 稳定性计算；revision 记录 numberChanges | `test_asr_v21.py` |
+| 11 | `asr/glossary.py` / 新增 `asr/numbers.py` | 术语表覆盖不足；中文数字/百分比/时间/日期/版本号未规范化 | 真实面试数字与技术术语识别质量不足 | 扩展术语表（受置信度/上下文门槛约束）；规则式数字规范化保留原文与修订记录，保护版本号与惯用语 | `test_asr_v21.py` |
