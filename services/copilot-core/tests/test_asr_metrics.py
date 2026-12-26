@@ -264,7 +264,8 @@ async def test_normal_path_has_no_reconnect_and_one_latency_sample() -> None:
     metrics = provider.metrics()
     assert metrics["reconnect_count"] == 0
     assert metrics["latencySamples"] == 1
-    assert metrics["finalP50Ms"] > 0
+    # Windows 计时粒度下内存 FakeSocket 的耗时可四舍五入为 0.0ms，只要求非负且样本已记录
+    assert metrics["finalP50Ms"] >= 0
     assert metrics["active_web_sockets"] == 0
 
 
