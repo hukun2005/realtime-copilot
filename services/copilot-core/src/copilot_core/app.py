@@ -22,12 +22,19 @@ from fastapi.responses import JSONResponse
 
 from copilot_protocol import PROTOCOL_VERSION, event_to_wire, make_asr_status
 
-from .answering import AnswerEventPublisher, FinalGuard, build_answer_stack
+from .answering import (
+    AnswerEventPublisher,
+    FinalGuard,
+    ProvisionalAnswerController,
+    ProvisionalConfig,
+    build_answer_stack,
+)
 from .asr import AsrCoordinator, AsrProviderConfig, AsrRegistry, AsrStatusTracker
 from .audio import AudioHub
 from .capture import CaptureController
 from .config import AppConfig
 from .detection import QuestionEngine
+from .evaluation import EndToEndLatencyTracker
 from .github import (
     GitHubClient,
     GitHubError,
@@ -76,6 +83,7 @@ def create_app(
         配置好的应用；``/docs`` 等自动文档已关闭，减少暴露面。
     """
     ui_connections: set[EventConnection] = set()
+    latency = EndToEndLatencyTracker()
 
     async def broadcast(event: Any) -> None:
         """把状态事件广播给所有 UI/bridge 连接（尽力而为）。"""
@@ -94,26 +102,54 @@ def create_app(
                 await handler.handle(event)
             except Exception:
                 logger.exception("transcript handler failed")
-        if getattr(event, "type", None) != "asr.final":
+        event_type = getattr(event, "type", None)
+        if event_type not in ("asr.partial", "asr.final"):
             return
         try:
             wire = event_to_wire(event)
             payload = wire["payload"]
-            # 默认只用 loopback（面试官）触发问题检测，避免用户本人麦克风语音误触发回答。
+            # 默认只用 loopback（面试官）触发问题检测/草稿回答，避免用户本人麦克风语音误触发回答。
             sources = getattr(app.state, "question_sources", {"loopback"})
             if "all" not in sources and payload["source"] not in sources:
                 return
+            session_id = getattr(handler, "session_id", None) or "sess_standalone"
+            provisional = getattr(app.state, "provisional_controller", None)
+            if event_type == "asr.partial":
+                # V2.1.1：Partial 只用于创建明确标记为草稿的临时回答，不作为最终答案依据。
+                if provisional is not None and provisional.enabled:
+                    request_id = await provisional.on_partial(
+                        segment_id=payload["segmentId"],
+                        source=payload["source"],
+                        text=payload["text"],
+                        session_id=session_id,
+                    )
+                    runtime = getattr(app.state, "answer_runtime", None)
+                    if request_id and runtime is not None:
+                        status = runtime.status(request_id)
+                        if status is not None:
+                            latency.mark_detection(payload["segmentId"], str(status["questionId"]))
+                return
+            latency.mark_asr_final(payload["segmentId"])
             question, _detection = app.state.detection.ingest_final(
                 segment_id=payload["segmentId"],
                 source=payload["source"],
                 text=payload["text"],
             )
-            if question is None:
-                return
+            if question is not None:
+                latency.mark_detection(payload["segmentId"], question.id)
             runtime = getattr(app.state, "answer_runtime", None)
-            if runtime is None:
+            if provisional is not None and provisional.enabled:
+                decision = await provisional.on_final(
+                    segment_id=payload["segmentId"],
+                    source=payload["source"],
+                    text=payload["text"],
+                    question=question,
+                    session_id=session_id,
+                )
+                if decision.action in ("reuse", "cancel"):
+                    return
+            if question is None or runtime is None:
                 return
-            session_id = getattr(handler, "session_id", None) or "sess_standalone"
             if not app.state.final_guard.accept(
                 event_id=str(wire.get("eventId") or ""),
                 session_id=session_id,
@@ -149,11 +185,28 @@ def create_app(
                     answer_timeout_seconds=float(
                         os.environ.get("RTC_ANSWER_TIMEOUT_SECONDS", "60")
                     ),
+                    latency=latency,
                 )
                 app.state.answer_runtime = answer_stack.runtime
                 app.state.answer_stack = answer_stack
             except Exception:
                 logger.exception("answer runtime creation failed")
+        partial_enabled = os.environ.get("RTC_PARTIAL_ANSWER", "0").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+        if app.state.answer_runtime is not None and partial_enabled:
+            app.state.provisional_controller = ProvisionalAnswerController(
+                runtime=app.state.answer_runtime,
+                engine=app.state.detection,
+                config=ProvisionalConfig(enabled=True),
+                sources=app.state.question_sources,
+                session_id=lambda: getattr(app.state.transcript_handler, "session_id", None),
+            )
+        else:
+            app.state.provisional_controller = None
         app.state.started_at = time.monotonic()
         if runtime_path is not None:
             info = build_runtime_info(
@@ -205,6 +258,8 @@ def create_app(
     app.state.final_guard = FinalGuard()
     app.state.answer_publisher = AnswerEventPublisher()
     app.state.answer_runtime = None
+    app.state.provisional_controller = None
+    app.state.latency = latency
     app.state.question_sources = {
         item.strip().lower()
         for item in os.environ.get("RTC_QUESTION_SOURCES", "loopback").split(",")
@@ -237,6 +292,7 @@ def create_app(
                 provider_factory=lambda: AsrRegistry.create(provider_config),
                 broadcast=asr_events,
                 logger=get_logger("copilot_core.asr"),
+                latency=latency,
             )
         except Exception:
             get_logger("copilot_core.asr").exception("asr coordinator creation failed")
@@ -259,6 +315,12 @@ def create_app(
     async def on_capture_stop() -> None:
         handler = getattr(app.state, "transcript_handler", None)
         runtime = getattr(app.state, "answer_runtime", None)
+        provisional = getattr(app.state, "provisional_controller", None)
+        if provisional is not None:
+            try:
+                await provisional.reset()
+            except Exception:
+                logger.exception("provisional reset failed")
         if runtime is not None and handler is not None and handler.session_id is not None:
             try:
                 release = getattr(runtime, "release_session", None)
@@ -355,6 +417,38 @@ def create_app(
             "model": stack.client.model,
             "lastError": None if error is None else {"code": error.code, "status": error.status, "retryable": error.retryable},
         }
+
+    @app.get("/api/latency/metrics")
+    def latency_metrics(_: None = Depends(require_resume_token)) -> dict[str, Any]:
+        """V2.1.1 端到端延迟指标（T0–T7）；真实 Provider / 真实语音未验证时数值不代表真实面试。"""
+        runtime = getattr(app.state, "answer_runtime", None)
+        provisional = getattr(app.state, "provisional_controller", None)
+        coordinator = getattr(app.state, "asr_coordinator", None)
+        return {
+            "endToEnd": latency.metrics(),
+            "runtime": runtime.metrics() if runtime is not None else None,
+            "provisional": provisional.metrics() if provisional is not None else None,
+            "asr": coordinator.snapshot() if coordinator is not None else None,
+        }
+
+    @app.post("/api/latency/client")
+    async def report_client_latency(
+        payload: dict[str, Any],
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, bool]:
+        """桌面端上报 T6（Electron 收到首个回答事件）与 T7（悬浮窗显示首段答案）。"""
+        request_id = str(payload.get("requestId") or "").strip()
+        if not request_id:
+            raise HTTPException(status_code=400, detail="request_id_required")
+        try:
+            received = float(payload.get("receivedAtMs"))
+            displayed = float(payload.get("displayedAtMs"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="invalid_timestamps") from None
+        recorded = latency.mark_client(
+            request_id, received_at_ms=received, displayed_at_ms=displayed
+        )
+        return {"recorded": recorded}
 
     @app.post("/api/answers/cancel")
     async def cancel_answer_legacy(payload: dict[str, Any], _: None = Depends(require_resume_token)) -> dict[str, bool]:
@@ -559,6 +653,10 @@ def create_app(
                     files_removed += 1
         # V2.1：同步清空内存中的问题/转写/回答历史，避免只清数据库而内存仍保留敏感文本。
         app.state.detection.clear()
+        provisional = getattr(app.state, "provisional_controller", None)
+        if provisional is not None:
+            await provisional.reset()
+        latency.clear()
         runtime = getattr(app.state, "answer_runtime", None)
         if runtime is not None and hasattr(runtime, "clear_all"):
             await runtime.clear_all()

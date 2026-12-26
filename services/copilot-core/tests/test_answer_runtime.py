@@ -175,6 +175,8 @@ async def test_rejected_review_does_not_call_provider() -> None:
         provider=Provider(),
         publish=recorder.publish,
         reviewer=ReviewService(call=reject),
+        # 显式启用旧的阻塞式 Review，验证降级路径仍然有效；实时主链路默认 background。
+        review_mode="blocking",
     )
     request_id = await runtime.submit_question(question(), session_id="s1")
     await wait(runtime, request_id, recorder.terminal)

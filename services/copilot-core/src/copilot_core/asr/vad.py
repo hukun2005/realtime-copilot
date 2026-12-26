@@ -225,6 +225,14 @@ class Segmenter:
     def noise_triggers(self) -> int:
         return self._vad.noise_triggered
 
+    @property
+    def end_silence_ms(self) -> int:
+        return self._end_silence_ms
+
+    @property
+    def adaptive_end_silence(self) -> bool:
+        return self._adaptive_end_silence
+
     def current_threshold(self) -> float:
         return self._vad.current_threshold()
 

@@ -363,6 +363,7 @@ export interface AnswerStartedPayload {
   questionType: AnswerQuestionType
   status: 'running'
   risk?: AnswerRisk
+  draft?: boolean
 }
 export interface AnswerDeltaEvent {
   v: 1
@@ -379,6 +380,7 @@ export interface AnswerDeltaEvent {
 export interface AnswerDeltaPayload {
   delta: string
   risk?: AnswerRisk
+  draft?: boolean
   riskReasons?: AnswerRiskReasons
 }
 export interface AnswerCompletedEvent {

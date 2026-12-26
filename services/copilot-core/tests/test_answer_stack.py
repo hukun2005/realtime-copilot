@@ -97,6 +97,7 @@ async def test_rejected_review_never_calls_sse(tmp_path: Path) -> None:
         publish=recorder.publish,
         api_key="test",
         transport=httpx.MockTransport(handler(streams, review)),
+        review_mode="blocking",
     )
     try:
         request_id = await stack.runtime.submit_question(question(), session_id="s1")

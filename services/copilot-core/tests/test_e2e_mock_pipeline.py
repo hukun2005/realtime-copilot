@@ -168,8 +168,11 @@ async def test_asr_final_to_answer_events_end_to_end(config, token, data_dir, mo
         assert "智能进销存系统" in prompt_text
         assert "[简历]" in prompt_text
         assert "create_order" in prompt_text or "订单创建与库存扣减" in prompt_text
+        # V2.1.1：高置信度规则问题不再同步调用 LLM Review，避免首段回答前多一次模型往返。
         review_bodies = [body for body in captured if not body.get("stream")]
-        assert len(review_bodies) == 1
+        assert review_bodies == []
+        assert stack.runtime.metrics()["reviewSkipped"] == 1
+        assert stack.runtime.metrics()["reviewDeferred"] == 0
 
         # 4. 转写落库、问题识别与历史记录
         row = db.execute(

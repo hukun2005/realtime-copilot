@@ -66,6 +66,8 @@ TECHNICAL_TERMS = (
     "python", "sql", "http", "tcp", "api", "pinia", "proxy", "跨域", "鉴权", "dom",
     "promise", "async", "await", "hooks", "组件", "状态管理", "webpack", "vite",
     "electron", "fastapi", "websocket", "redis", "mysql", "docker", "kubernetes",
+    "java", "spring", "hashmap", "concurrenthashmap", "gil", "postgres", "postgresql",
+    "mongodb", "node.js", "nodejs", "jvm", "gc", "线程池", "乐观锁", "悲观锁",
 )
 PROJECT_TERMS = (
     "项目", "实习", "经历", "负责", "技术选型", "架构", "难点", "挑战", "上线",
@@ -90,6 +92,7 @@ QUESTION_MARKERS = ("?", "？", "吗", "呢", "什么", "如何", "怎么", "为
 IMPERATIVE = (
     "请介绍", "介绍一下", "解释", "说说", "谈谈", "讲一下", "描述", "展开说说",
     "具体说说", "手写", "写一个", "实现一个", "手撕", "实现一下",
+    "请分享", "分享一下", "分享一次", "分享一个", "举个例子", "举例说明", "讲讲", "说一下",
 )
 QUESTION_MARKERS_EN = re.compile(
     r"\b(what|how|why|when|where|which|who|whom|whose|can|could|would|should|do|does|did|"

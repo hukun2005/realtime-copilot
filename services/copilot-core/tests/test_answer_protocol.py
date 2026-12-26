@@ -54,7 +54,12 @@ def test_runtime_emitted_payloads_conform_to_schema() -> None:
             if runtime_event.type in ("answer.completed", "answer.cancelled", "answer.failed"):
                 done.set()
 
-        runtime = AnswerRuntime(provider=provider, publish=publish, reviewer=reviewer)
+        runtime = AnswerRuntime(
+            provider=provider,
+            publish=publish,
+            reviewer=reviewer,
+            review_mode="blocking" if reviewer is not None else "background",
+        )
         request_id = await runtime.submit_question(item, session_id="sess_01JAY0000000000000000001")
         await asyncio.wait_for(done.wait(), timeout=2)
         for runtime_event in events:

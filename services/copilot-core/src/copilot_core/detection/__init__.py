@@ -12,6 +12,7 @@ from .answer import (
     answer_question,
     build_answer_context,
     build_answer_messages,
+    build_fast_answer_messages,
     resolve_style,
 )
 from .classifier import Detection, QuestionTopic, QuestionType, detect_language, detect_question
@@ -69,6 +70,7 @@ __all__ = [
     "apply_review",
     "build_answer_context",
     "build_answer_messages",
+    "build_fast_answer_messages",
     "detect_language",
     "detect_question",
     "parse_review",

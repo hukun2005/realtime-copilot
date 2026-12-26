@@ -1285,6 +1285,9 @@
         },
         "risk": {
           "$ref": "#/$defs/AnswerRisk"
+        },
+        "draft": {
+          "type": "boolean"
         }
       }
     },
@@ -1302,6 +1305,9 @@
         },
         "risk": {
           "$ref": "#/$defs/AnswerRisk"
+        },
+        "draft": {
+          "type": "boolean"
         },
         "riskReasons": {
           "$ref": "#/$defs/AnswerRiskReasons"

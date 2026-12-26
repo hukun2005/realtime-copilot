@@ -15,6 +15,13 @@ export interface CaptureOptions {
   mic: boolean
 }
 
+/** V2.1.1：悬浮窗首段答案显示延迟上报（T6/T7，wall clock ms）。 */
+export interface AnswerLatencyReport {
+  requestId: string
+  receivedAtMs: number
+  displayedAtMs: number
+}
+
 export type AnswerEvent = EventOf<
   'answer.started' | 'answer.delta' | 'answer.completed' | 'answer.cancelled' | 'answer.failed'
 >
@@ -86,6 +93,8 @@ export interface CopilotBridge {
   updateOverlaySettings(patch: Partial<OverlaySettings>): Promise<OverlaySettings>
   /** 按指定风格重新生成答案；返回新请求 ID。 */
   regenerateAnswer(requestId: string, style?: string): Promise<{ requestId: string }>
+  /** 上报首段答案在悬浮窗实际显示的时间（用于 T6/T7 端到端延迟统计）。 */
+  reportAnswerLatency(report: AnswerLatencyReport): Promise<void>
   /** 订阅主进程转发的快捷键/悬浮窗命令。 */
   onOverlayCommand(listener: (command: OverlayCommand) => void): () => void
   /** 订阅设置变化（来自设置面板或快捷键）。 */

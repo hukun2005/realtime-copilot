@@ -2,7 +2,15 @@ import { app, BrowserWindow, globalShortcut, ipcMain, net, protocol, screen } fr
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { AnswerStatus, AudioStatus, CoreStatus, DesktopSnapshot, RuntimeSummary } from '../shared/status'
-import type { AnswerEvent, CaptureOptions, ResumeProjectPatch, ResumeProjectRecord, ResumeRecord, TranscriptEvent } from '../shared/bridge'
+import type {
+  AnswerEvent,
+  AnswerLatencyReport,
+  CaptureOptions,
+  ResumeProjectPatch,
+  ResumeProjectRecord,
+  ResumeRecord,
+  TranscriptEvent,
+} from '../shared/bridge'
 import type { OverlayAction, OverlayCommand, OverlaySettings } from '../shared/overlay'
 import { CoreConnection } from './core-connection'
 import { readRuntimeFile, resolveRuntimePath, type RuntimeFile } from './runtime-file'
@@ -187,6 +195,14 @@ async function regenerateAnswer(requestId: string, style?: string): Promise<{ re
   })
 }
 
+async function reportAnswerLatency(report: AnswerLatencyReport): Promise<void> {
+  await coreApi<{ recorded: boolean }>('/api/latency/client', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(report),
+  })
+}
+
 async function updateResumeProject(id: string, patch: ResumeProjectPatch): Promise<ResumeProjectRecord> {
   return coreApi<ResumeProjectRecord>(`/api/resume-projects/${encodeURIComponent(id)}`, {
     method: 'PATCH',
@@ -359,6 +375,9 @@ function registerIpc(): void {
   ipcMain.handle('copilot:answer-cancel', (_event, requestId: string) => cancelAnswer(requestId))
   ipcMain.handle('copilot:answer-regenerate', (_event, requestId: string, style?: string) =>
     regenerateAnswer(requestId, style),
+  )
+  ipcMain.handle('copilot:answer-latency', (_event, report: AnswerLatencyReport) =>
+    reportAnswerLatency(report),
   )
   ipcMain.handle('copilot:overlay-settings', () => settingsStore?.get() ?? null)
   ipcMain.handle('copilot:overlay-settings-update', (_event, patch: Partial<OverlaySettings>) => {
