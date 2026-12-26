@@ -87,7 +87,15 @@ class AnswerRuntime:
 
     async def _execute(self, task: AnswerTask, *, project_id: str | None) -> None:
         try:
-            await self._emit(task, "answer.started", {"question": task.question.text, "status": "running"})
+            await self._emit(
+                task,
+                "answer.started",
+                {
+                    "question": task.question.text,
+                    "questionType": task.question.question_type.value,
+                    "status": "running",
+                },
+            )
             if self._reviewer is not None:
                 detection = Detection(
                     is_question=True,
@@ -117,7 +125,11 @@ class AnswerRuntime:
             if not self._is_current(task):
                 return
             task.finish(TaskState.COMPLETED)
-            await self._emit(task, "answer.completed", {"answer": task.text, "finishReason": "stop"})
+            await self._emit(
+                task,
+                "answer.completed",
+                {"answer": task.text, "finishReason": "stop", "usage": None},
+            )
         except asyncio.CancelledError:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
                 task.finish(TaskState.CANCELLED)

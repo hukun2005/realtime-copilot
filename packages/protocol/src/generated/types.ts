@@ -400,7 +400,7 @@ export interface AnswerCancelledEvent {
   payload: AnswerCancelledPayload
 }
 export interface AnswerCancelledPayload {
-  reason: 'user_cancelled' | 'superseded' | 'session_stopped' | 'shutdown' | 'timeout'
+  reason: 'user_cancelled' | 'superseded' | 'session_stopped' | 'shutdown' | 'timeout' | 'review_rejected'
 }
 export interface AnswerFailedEvent {
   v: 1

@@ -1324,7 +1324,8 @@
             "superseded",
             "session_stopped",
             "shutdown",
-            "timeout"
+            "timeout",
+            "review_rejected"
           ]
         }
       }
