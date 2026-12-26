@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import itertools
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -184,6 +185,95 @@ def score_sample(
         wer_counts=wer,
         reference=reference,
         hypothesis=hypothesis,
+    )
+
+
+@dataclass(frozen=True)
+class TermAccuracy:
+    """技术术语识别准确率：只统计参考文本中出现的术语。"""
+
+    total: int
+    correct: int
+    missing: tuple[str, ...]
+    wrong: tuple[str, ...]
+    accuracy: float
+
+
+def _contains_term(text: str, term: str) -> bool:
+    if term.isascii():
+        return term.lower() in text.lower()
+    return term in text
+
+
+def term_accuracy(
+    reference: str,
+    hypothesis: str,
+    terms: Sequence[str],
+) -> TermAccuracy:
+    """参考文本中出现的术语有多少在识别结果中正确保留。
+
+    - 大小写不敏感（Latin），中文精确匹配；
+    - ``missing``：参考里有、识别结果里没有；
+    - ``wrong``：识别结果里出现但参考里没有的术语（误识别/幻觉术语）。
+    """
+    expected = [term for term in dict.fromkeys(terms) if term and _contains_term(reference, term)]
+    correct = [term for term in expected if _contains_term(hypothesis, term)]
+    missing = tuple(term for term in expected if term not in correct)
+    wrong = tuple(
+        term
+        for term in dict.fromkeys(terms)
+        if term and _contains_term(hypothesis, term) and not _contains_term(reference, term)
+    )
+    accuracy = round(len(correct) / len(expected), 4) if expected else 1.0
+    return TermAccuracy(
+        total=len(expected),
+        correct=len(correct),
+        missing=missing,
+        wrong=wrong,
+        accuracy=accuracy,
+    )
+
+
+@dataclass(frozen=True)
+class PartialStability:
+    """Partial 稳定性：相邻 partial 修订之间的平均字符抖动率。"""
+
+    revision_count: int
+    change_count: int
+    average_churn: float
+    stability: float
+
+    def to_dict(self) -> dict[str, float | int]:
+        return {
+            "revisionCount": self.revision_count,
+            "changeCount": self.change_count,
+            "averageChurn": round(self.average_churn, 4),
+            "stability": round(self.stability, 4),
+        }
+
+
+def partial_stability(revisions: Sequence[str]) -> PartialStability:
+    """根据同一片段的 partial 序列计算稳定性（1 表示完全稳定，0 表示每次都大幅变化）。"""
+    items = list(revisions)
+    if len(items) <= 1:
+        return PartialStability(len(items), 0, 0.0, 1.0)
+    churns: list[float] = []
+    changes = 0
+    for previous, current in itertools.pairwise(items):
+        if normalize_text(previous) == normalize_text(current):
+            churns.append(0.0)
+            continue
+        changes += 1
+        left = cer_units(previous)
+        right = cer_units(current)
+        denominator = max(len(left), len(right), 1)
+        churns.append(min(1.0, edit_counts(left, right).errors / denominator))
+    average = sum(churns) / len(churns)
+    return PartialStability(
+        revision_count=len(items),
+        change_count=changes,
+        average_churn=average,
+        stability=max(0.0, 1.0 - average),
     )
 
 

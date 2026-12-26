@@ -73,6 +73,11 @@ class AsrCoordinator:
             data["metrics"] = metrics()
         return data
 
+    def revisions(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        """最近的转写修订记录（原始 + 修订后文本）；无活动 Manager 时为空。"""
+        manager = self._manager
+        return manager.revisions(limit=limit) if manager is not None else []
+
     async def start(self, generation: int) -> None:
         """为采集会话创建 Manager；网络连接在锁外，失败不影响采集。"""
         if self._closed:
