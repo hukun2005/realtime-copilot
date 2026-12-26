@@ -10,7 +10,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Protocol
 
-from ..detection import AnswerContext, Detection, Question, QuestionTopic, QuestionType
+from ..detection import AnswerContext, Detection, Question, QuestionState, QuestionTopic, QuestionType
 from ..evaluation.latency import percentile
 from .events import RuntimeEvent
 from .models import AnswerTask, TaskState
@@ -168,6 +168,7 @@ class AnswerRuntime:
                 )
                 outcome = await self._reviewer.review(question=task.question, detection=detection)
                 if not self._reviewer.should_answer(outcome, detection):
+                    self._advance_question(task.question, QuestionState.IGNORED)
                     task.finish(TaskState.CANCELLED)
                     await self._emit(task, "answer.cancelled", {"reason": "review_rejected"})
                     self._cancelled += 1
@@ -180,6 +181,9 @@ class AnswerRuntime:
                     and outcome.question_type is not task.question.question_type
                 ):
                     task.question.question_type = outcome.question_type
+            self._advance_question(
+                task.question, QuestionState.CONFIRMED, QuestionState.ANSWERING
+            )
             context = self._context_factory(task.question, project_id)
             if inspect.isawaitable(context):
                 context = await context
@@ -214,6 +218,7 @@ class AnswerRuntime:
                 if caveat:
                     task.text += caveat
                     await self._emit(task, "answer.delta", {"delta": caveat})
+            self._advance_question(task.question, QuestionState.ANSWERED)
             task.finish(TaskState.COMPLETED)
             self._completed += 1
             self._sync_history(task)
@@ -224,6 +229,7 @@ class AnswerRuntime:
             )
         except asyncio.CancelledError:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
+                self._advance_question(task.question, QuestionState.CANCELLED)
                 task.finish(TaskState.CANCELLED)
                 self._cancelled += 1
                 self._sync_history(task)
@@ -235,6 +241,7 @@ class AnswerRuntime:
             raise
         except TimeoutError:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
+                self._advance_question(task.question, QuestionState.FAILED)
                 task.error = "timeout"
                 task.finish(TaskState.FAILED)
                 self._failed += 1
@@ -246,6 +253,7 @@ class AnswerRuntime:
                 )
         except Exception as error:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
+                self._advance_question(task.question, QuestionState.FAILED)
                 task.error = type(error).__name__
                 task.finish(TaskState.FAILED)
                 self._failed += 1
@@ -382,6 +390,7 @@ class AnswerRuntime:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await handle
         if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
+            self._advance_question(task.question, QuestionState.CANCELLED)
             task.finish(TaskState.CANCELLED)
             self._cancelled += 1
             self._sync_history(task)
@@ -469,6 +478,15 @@ class AnswerRuntime:
         return self._session_active.get(task.session_id) == task.request_id and self._generations.get(
             task.session_id
         ) == task.generation
+
+    @staticmethod
+    def _advance_question(question: Question, *targets: QuestionState) -> None:
+        """按允许的迁移表推进问题状态；非法迁移静默跳过，不影响回答流程。"""
+        from ..detection.state import ALLOWED  # 局部导入避免顶层循环依赖
+
+        for target in targets:
+            if target in ALLOWED.get(question.state, set()):
+                question.transition(target)
 
     async def _emit(self, task: AnswerTask, event_type: str, payload: dict[str, object]) -> None:
         event = RuntimeEvent(

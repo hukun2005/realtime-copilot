@@ -113,7 +113,7 @@ def create_app(
             runtime = getattr(app.state, "answer_runtime", None)
             if runtime is None:
                 return
-            session_id = getattr(handler, "session_id", None) or "standalone"
+            session_id = getattr(handler, "session_id", None) or "sess_standalone"
             if not app.state.final_guard.accept(
                 event_id=str(wire.get("eventId") or ""),
                 session_id=session_id,
@@ -449,6 +449,71 @@ def create_app(
         if profile is None:
             raise HTTPException(status_code=404, detail="no_active_resume")
         return profile.to_dict()
+
+    @app.get("/api/data/export")
+    def export_user_data(_: None = Depends(require_resume_token)) -> dict[str, Any]:
+        """导出本机用户数据（简历/知识库/仓库/转写历史）；不包含任何密钥。"""
+        db = app.state.db
+
+        def rows(sql: str) -> list[dict[str, Any]]:
+            return [dict(row) for row in db.execute(sql).fetchall()]
+
+        profile = build_profile(db)
+        return {
+            "version": 1,
+            "exportedAt": int(time.time() * 1000),
+            "resumes": [resume.model_dump(mode="json") for resume in ResumeStore(db).list()],
+            "knowledge": rows(
+                "SELECT chunk_id, project_id, repository_id, commit_sha, source_type, file_path, "
+                "symbol_name, start_line, end_line, content FROM knowledge_chunks ORDER BY chunk_id"
+            ),
+            "repositories": rows(
+                "SELECT id, full_name, html_url, description, language, default_branch, commit_sha, "
+                "pushed_at FROM repositories ORDER BY id"
+            ),
+            "projectRepositories": rows(
+                "SELECT project_id, repository_id, score, reason, state "
+                "FROM project_repositories ORDER BY project_id, repository_id"
+            ),
+            "transcripts": rows(
+                "SELECT session_id, generation, segment_id, source, start_ts_ns, end_ts_ns, text, "
+                "revision, provider, created_at FROM transcript_segments ORDER BY start_ts_ns"
+            ),
+            "sessions": rows("SELECT * FROM meeting_sessions ORDER BY started_at"),
+            "profile": profile.to_dict() if profile is not None else None,
+        }
+
+    @app.delete("/api/data")
+    def delete_user_data(
+        confirm: bool = False,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        """清空本机全部用户数据（必须显式 confirm=true）；保留 settings 与 schema 元数据。"""
+        if not confirm:
+            raise HTTPException(status_code=400, detail="confirm_required")
+        db = app.state.db
+        deleted: dict[str, int] = {}
+        for table in (
+            "knowledge_chunks",
+            "analysis_reports",
+            "repository_snapshots",
+            "project_repositories",
+            "repositories",
+            "resume_projects",
+            "resumes",
+            "transcript_segments",
+            "meeting_sessions",
+        ):
+            cursor = db.execute(f"DELETE FROM {table}")  # 表名来自固定白名单
+            deleted[table] = int(cursor.rowcount)
+        files_removed = 0
+        directory = data_dir / "resumes"
+        if directory.is_dir():
+            for item in directory.iterdir():
+                if item.is_file():
+                    item.unlink(missing_ok=True)
+                    files_removed += 1
+        return {"deleted": deleted, "filesRemoved": files_removed}
 
     def _github_client() -> GitHubClient:
         return GitHubClient(token=os.environ.get("GITHUB_TOKEN") or None)
