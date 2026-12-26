@@ -56,3 +56,18 @@ Core 版本 / 提交：
 屏幕共享专项：
 遗留问题：
 ```
+
+## V2.1 追加实机验收清单（全部当前 BLOCKED，需真实环境执行）
+
+| # | 验收项 | 环境/步骤 | 期望 | 当前状态 |
+|---|---|---|---|---|
+| 18 | 30 分钟自动化压力测试（真实进程） | 运行 `uv run python scripts/stress_runtime.py --minutes 30 --output docs/reports/stress-30m.json`；另在实机运行 Electron + Core + Sidecar 采集 30 分钟并记录内存/CPU | 无持续无界增长；历史 Map/统计有界；定时器无重复 | 模拟 Provider 30 分钟已跑（见报告）；真实 Electron/C#/音频设备 **BLOCKED** |
+| 19 | 60 / 120 分钟压力测试 | 同上 `--minutes 60/120` | 趋势稳定，无泄漏 | **BLOCKED**（未执行实机长时采集；模拟可运行但不等价实机） |
+| 20 | 多显示器 / DPI 缩放 / 分辨率变化 | 双屏拔插、125%/150% 缩放、改变分辨率后拖动/恢复悬浮窗 | 窗口不丢失，自动回到可见区域 | 逻辑单测 PASS；实机 **BLOCKED** |
+| 21 | 屏幕共享保护真实兼容性 | 腾讯会议/飞书/Teams/OBS 等逐项开启共享，记录窗口/屏幕/游戏捕获下是否可见 | 如实记录结果，不宣称绝对隐藏 | **BLOCKED**（需安装会议软件实机验证） |
+| 22 | 快捷键生命周期 | 系统占用冲突、自定义、页面重载、退出重启 | 冲突提示准确、退出后释放、重载后恢复 | 逻辑单测 PASS；实机 **BLOCKED** |
+| 23 | Core 崩溃/重启、Sidecar 重启、网络断开、音频设备拔插 | 实机杀进程/拔插设备/断网 | 状态机进入错误并退避重连，恢复后同步状态 | 逻辑/模拟测试 PASS；实机 **BLOCKED** |
+| 24 | 真实 ASR Provider 对比（阿里云 / Deepgram / 可选本地） | 配置真实 Key，用同一语料跑 `evaluate_asr_provider/compare_providers` | 记录 CER/WER/术语/数字/Final 延迟/成本/稳定性 | **BLOCKED**（无真实 Key） |
+| 25 | 匿名化真人语音测试集 | 普通话/英文/中英混合/技术问题/连续追问/带噪/不同语速音量 | 单独报告真人 CER/术语/数字指标 | **BLOCKED**（无真人语料与录音条件，不得用合成冒充） |
+| 26 | API Key 安全存储实机评估 | 检查 Electron safeStorage/DPAPI 是否落盘、Core 获取方式、日志脱敏 | 不以明文持久化密钥 | 当前实现仅环境变量（未落盘、不入日志）；safeStorage/DPAPI **NOT_STARTED**；实机 **BLOCKED** |
+| 27 | 真实 DeepSeek 流式回答真实性 | 配置真实 Key，跑 `evaluation/dataset/truthfulness_v2.jsonl` 人工/模型评审 | 无证据个人经历编造率、降级回答率可测量 | **BLOCKED**（无真实 Key；确定性检查器结果不代表真实模型） |

@@ -624,6 +624,30 @@ class AnswerRuntime:
         for request_id in [rid for rid, handle in self._handles.items() if handle.done()]:
             self._handles.pop(request_id, None)
 
+    async def clear_all(self) -> int:
+        """V2.1 数据治理：取消活动任务并清空内存中的任务、会话历史、问答映射与去重缓存。
+
+        用于“一键清空用户数据”，避免只清 SQLite 而内存中仍保留回答正文/问题文本。
+        """
+        for session_id in list(self._session_active):
+            await self.cancel_session(session_id)
+        for handle in list(self._handles.values()):
+            if not handle.done():
+                handle.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await handle
+        cleared = len(self._tasks)
+        self._tasks.clear()
+        self._handles.clear()
+        self._generations.clear()
+        self._session_order.clear()
+        self._session_active.clear()
+        self._question_requests.clear()
+        self._history.clear()
+        self._cancel_reasons.clear()
+        self._recent_submissions.clear()
+        return cleared
+
     def _is_current(self, task: AnswerTask) -> bool:
         return self._session_active.get(task.session_id) == task.request_id and self._generations.get(
             task.session_id

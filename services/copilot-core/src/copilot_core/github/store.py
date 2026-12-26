@@ -80,6 +80,24 @@ class GitHubStore:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def orphan_repository_ids(self) -> list[str]:
+        """没有任何项目关联的仓库（删除简历/项目后用于级联清理，避免遗留关联数据）。"""
+        rows = self._connection.execute(
+            "SELECT id FROM repositories WHERE id NOT IN (SELECT DISTINCT repository_id FROM project_repositories)"
+        ).fetchall()
+        return [str(row["id"]) for row in rows]
+
+    def delete_repositories(self, repository_ids: list[str]) -> int:
+        ids = [item for item in dict.fromkeys(repository_ids) if item]
+        if not ids:
+            return 0
+        placeholders = ",".join("?" for _ in ids)
+        cursor = self._connection.execute(
+            f"DELETE FROM repositories WHERE id IN ({placeholders})",
+            ids,
+        )
+        return int(cursor.rowcount)
+
 
 def _now_ms() -> int:
     return int(time.time() * 1000)

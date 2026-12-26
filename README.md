@@ -190,3 +190,11 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 | 阶段七 / 八 / 九 | 性能基线、数据导出与清空、端到端 Mock 集成、验收清单 | #54 | `test_performance_baseline.py`、`test_data_governance.py`、`test_e2e_mock_pipeline.py`、[docs/ACCEPTANCE_V2.md](docs/ACCEPTANCE_V2.md) |
 
 真实环境（真实 DeepSeek Key、真实 ASR、真人会议语料、设备热插拔、30 分钟采集、会议软件屏幕共享兼容性、Electron 实机）均为 **BLOCKED**，详见 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 与 [docs/ACCEPTANCE_V2.md](docs/ACCEPTANCE_V2.md)。
+
+### V2.1 专项（源码缺陷修复 / 真实性强化 / ASR 精度 / 桌面稳定性 / 长时间运行）
+
+分阶段 PR 堆叠交付（未合并，等待审查）：PR1 缺陷复核与内存治理、PR2 AI 回答真实性与质量防护、PR3 ASR 术语/数字/稳定性、PR4 实时链路延迟分解与 VAD、PR5 Electron 轮询防重入/窗口恢复/快捷键生命周期、PR6 长时间运行压力测试、PR7 RAG 评测与检索优化、PR8 数据安全/文档统一/验收。
+
+- 详细状态与测试证据：[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)（V2.1 章节）
+- 最终交付报告（18 项）：[docs/DELIVERY_V2_1.md](docs/DELIVERY_V2_1.md)
+- 真实环境项（真实 Key、真人语料、Electron/多显示器/屏幕共享实机、30/60/120 分钟真实采集）仍为 **BLOCKED**，未用模拟结果冒充。
