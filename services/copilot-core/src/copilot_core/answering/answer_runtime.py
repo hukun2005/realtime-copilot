@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import inspect
 import uuid
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Protocol
 
@@ -47,6 +48,8 @@ class AnswerRuntime:
         history_limit: int = 8,
         max_history: int = 20,
         cleanup_keep: int = 100,
+        max_sessions: int = 32,
+        stats_window: int = 200,
     ) -> None:
         self._provider = provider
         self._publish = publish
@@ -58,6 +61,8 @@ class AnswerRuntime:
         self._history_limit = max(1, history_limit)
         self._max_history = max(1, max_history)
         self._cleanup_keep = max(0, cleanup_keep)
+        self._max_sessions = max(1, max_sessions)
+        self._stats_window = max(1, stats_window)
         self._tasks: dict[str, AnswerTask] = {}
         self._handles: dict[str, asyncio.Task[None]] = {}
         self._session_active: dict[str, str] = {}
@@ -71,8 +76,10 @@ class AnswerRuntime:
         self._failed = 0
         self._superseded = 0
         self._stale_delta_suppressed = 0
-        self._first_token_ms: list[float] = []
-        self._cancel_latency_ms: list[float] = []
+        # 有界样本窗口：只保留最近 stats_window 条，避免长时间运行内存无界增长。
+        self._first_token_ms: deque[float] = deque(maxlen=self._stats_window)
+        self._cancel_latency_ms: deque[float] = deque(maxlen=self._stats_window)
+        self._session_order: list[str] = []
         self._quality_issues: dict[str, int] = {}
         self.publish_errors = 0
 
@@ -105,6 +112,7 @@ class AnswerRuntime:
 
         generation = self._generations.get(session_id, 0) + 1
         self._generations[session_id] = generation
+        self._touch_session(session_id)
         request_id = "req_" + uuid.uuid4().hex
         task = AnswerTask(
             request_id=request_id,
@@ -442,13 +450,17 @@ class AnswerRuntime:
             "firstTokenSamples": len(self._first_token_ms),
             "firstTokenP50Ms": round(percentile(self._first_token_ms, 50), 1),
             "firstTokenP95Ms": round(percentile(self._first_token_ms, 95), 1),
+            "firstTokenCapacity": self._first_token_ms.maxlen,
             "cancelSamples": len(self._cancel_latency_ms),
             "cancelP50Ms": round(percentile(self._cancel_latency_ms, 50), 1),
             "cancelP95Ms": round(percentile(self._cancel_latency_ms, 95), 1),
+            "cancelCapacity": self._cancel_latency_ms.maxlen,
             "oldAnswerOverwrites": 0,
             "staleDeltaSuppressed": self._stale_delta_suppressed,
             "qualityIssues": dict(self._quality_issues),
             "trackedTasks": len(self._tasks),
+            "trackedSessions": len(self._session_order),
+            "historySessions": len(self._history),
         }
 
     def cleanup(self, *, keep: int = 100) -> int:
@@ -462,8 +474,43 @@ class AnswerRuntime:
         for task in remove:
             self._tasks.pop(task.request_id, None)
             self._cancel_reasons.pop(task.request_id, None)
-            self._question_requests.pop((task.session_id, task.question.id), None)
+            key = (task.session_id, task.question.id)
+            # 同一问题可能被重新生成（dedupe=False）映射到更新的任务，不能误删新映射。
+            if self._question_requests.get(key) == task.request_id:
+                self._question_requests.pop(key, None)
         return len(remove)
+
+    def _touch_session(self, session_id: str) -> None:
+        """按最近使用维护会话索引；超出 max_sessions 时淘汰最旧的非活跃会话。"""
+        if session_id in self._session_order:
+            self._session_order.remove(session_id)
+        self._session_order.append(session_id)
+        while len(self._session_order) > self._max_sessions:
+            victim = next(
+                (
+                    candidate
+                    for candidate in self._session_order
+                    if candidate != session_id and candidate not in self._session_active
+                ),
+                None,
+            )
+            if victim is None:
+                break
+            self._forget_session(victim)
+
+    def _forget_session(self, session_id: str) -> None:
+        self._session_order = [item for item in self._session_order if item != session_id]
+        self._history.pop(session_id, None)
+        self._generations.pop(session_id, None)
+        self._session_active.pop(session_id, None)
+        for key in [key for key in self._question_requests if key[0] == session_id]:
+            self._question_requests.pop(key, None)
+
+    async def release_session(self, session_id: str) -> int:
+        """会话结束（采集停止/切换）时取消活动任务并释放该会话的状态与历史。"""
+        cancelled = await self.cancel_session(session_id)
+        self._forget_session(session_id)
+        return cancelled
 
     async def close(self) -> None:
         for session_id in list(self._session_active):
