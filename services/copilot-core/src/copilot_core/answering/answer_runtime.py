@@ -491,6 +491,9 @@ class AnswerRuntime:
             handle.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await handle
+        if handle is not None and handle.done():
+            # 任务在首次调度前就被取消时协程不会进入 finally，这里主动回收句柄引用。
+            self._handles.pop(request_id, None)
         if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
             self._advance_question(task.question, QuestionState.CANCELLED)
             task.finish(TaskState.CANCELLED)
@@ -574,6 +577,8 @@ class AnswerRuntime:
             # 同一问题可能被重新生成（dedupe=False）映射到更新的任务，不能误删新映射。
             if self._question_requests.get(key) == task.request_id:
                 self._question_requests.pop(key, None)
+        for request_id in [rid for rid, handle in self._handles.items() if handle.done()]:
+            self._handles.pop(request_id, None)
         return len(remove)
 
     def _touch_session(self, session_id: str) -> None:
@@ -616,6 +621,8 @@ class AnswerRuntime:
                 handle.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await handle
+        for request_id in [rid for rid, handle in self._handles.items() if handle.done()]:
+            self._handles.pop(request_id, None)
 
     def _is_current(self, task: AnswerTask) -> bool:
         return self._session_active.get(task.session_id) == task.request_id and self._generations.get(
