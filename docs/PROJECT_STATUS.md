@@ -100,7 +100,7 @@
 | 功能 | 状态 | 备注 |
 |---|---|---|
 | GitHub Actions 四作业 CI（python / dotnet / node / windows-e2e） | TESTED | `.github/workflows/ci.yml`；协议生成一致性检查 `git diff --exit-code` |
-| PR 合并记录 | 已合并 | #48（桌面答案事件+采集生命周期+Mock E2E）、#49（审计/状态文档/协议修复）、#50（回答引擎 V2）、#51（ASR 优化）、#52（GitHub 分析+知识库）、#54（性能基线/数据治理/端到端集成/验收清单）、#53（桌面悬浮窗）已按顺序合并到 `main`；合并后修复 `app.py` 中 `cancel_answer` 函数重名（旧 `/api/answers/cancel` 处理函数改名 `cancel_answer_legacy`，保留双接口兼容）。#36 `feature/ri-6b-github-api` 仍开放（基于旧 main，已过期，不可直接合并） |
+| PR 合并记录 | 已合并 | #48（桌面答案事件+采集生命周期+Mock E2E）、#49（审计/状态文档/协议修复）、#50（回答引擎 V2）、#51（ASR 优化）、#52（GitHub 分析+知识库）、#54（性能基线/数据治理/端到端集成/验收清单）、#53（桌面悬浮窗）已按顺序合并到 `main`；合并后修复 `app.py` 中 `cancel_answer` 函数重名（旧 `/api/answers/cancel` 处理函数改名 `cancel_answer_legacy`，保留双接口兼容）。#36 `feature/ri-6b-github-api` 已关闭（基于旧 main 已过期，能力由 #52 覆盖；分支保留） |
 
 ## 4. 真实环境验证情况（本次升级）
 
