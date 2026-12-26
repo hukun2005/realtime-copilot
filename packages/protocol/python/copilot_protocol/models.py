@@ -599,7 +599,12 @@ class AnswerCancelledPayload(BaseModel):
         populate_by_name=True,
     )
     reason: Literal[
-        'user_cancelled', 'superseded', 'session_stopped', 'shutdown', 'timeout'
+        'user_cancelled',
+        'superseded',
+        'session_stopped',
+        'shutdown',
+        'timeout',
+        'review_rejected',
     ]
 
 

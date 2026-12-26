@@ -4,7 +4,9 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 
 ## 当前状态
 
-**Phase 1、Phase 2-A（音频协议）、Phase 2-B（WASAPI 采集）、Phase 2-C（采集控制面与安全）、P2-C.1 / P2-C.2（控制面加固）以及 P3 协议/票据/VAD 准备已完成并验证。** 当前是可运行、可编译、可测试的跨语言工程：
+**Phase 1、Phase 2-A（音频协议）、Phase 2-B（WASAPI 采集）、Phase 2-C（采集控制面与安全）、P2-C.1 / P2-C.2（控制面加固）、P3 流式 ASR 运行时、P4 问题检测、P5 回答运行时（Review → RAG → SSE → 答案事件）已完成并有自动化测试。** 功能完成度统一以 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 为准，V2.0 审计与分阶段计划见 [docs/AUDIT_V2.md](docs/AUDIT_V2.md)。
+
+当前是可运行、可编译、可测试的跨语言工程：
 
 - 统一协议（JSON Schema → TypeScript / Pydantic / 手写 C# DTO）
 - **音频二进制帧协议 v1**：28 字节头 + 640 字节 PCM16LE，跨语言 fixtures 与错误码一致
@@ -28,15 +30,15 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 | Deepgram Provider（Segment 级） | 代码已实现；真实连接 **NOT_VERIFIED**（无 API Key） |
 | ASR 运行时（Manager/协调器/广播） | 已实现，Mock 测试通过 |
 | 转写装配 / 缓冲 / SQLite 持久化 | **已实现**（P3.4；真实 WASAPI + Paraformer 2 分钟链路 PASS） |
-| 问题检测引擎（P4） | **已实现**：规则检测/分类/追问/状态机；人工标注集评测通过，非真实会议 |
-| Core API（RI-6b） | 知识库检索/RAG 上下文已接；GitHub/分析 API 未做 |
-| 桌面端（RI-6） | **页面骨架已实现**：六视图切换；功能页/悬浮窗未接 |
-| RAG（RI-5） | **上下文核心已实现**：项目证据/通用知识分离、引用、降级；运行时/API/UI 未做 |
-| 知识库（RI-4） | **FTS5 已实现**：四类来源、过滤、去重；向量/Hybrid 未做 |
-| 代码分析（RI-3） | **核心已实现**：Tree 扫描、敏感排除、静态符号、证据报告、v5 版本；UI/API 未做 |
-| GitHub 关联（RI-2） | **核心已实现**：公开仓库读取、候选匹配、v4 状态存储；OAuth/PAT UI 未做 |
-| 简历解析（RI-1） | **后端/API/最小桌面 UI 已实现**；规则项目提取；未做 LLM 抽取 |
-| LLM Review / 问答 | DeepSeek 真实 Review/非流式 Answer PASS；**流式 SSE + 取消已实现**；未接 UI/协议 |
+| 问题检测引擎（P4） | **TESTED**：规则检测/分类/追问/状态机；人工标注集评测通过，非真实会议 |
+| Core API（RI-6b） | 知识库检索/RAG 上下文/简历 API 已接；GitHub/分析 API 未做 |
+| 桌面端（RI-6） | **页面骨架已实现**：六视图切换；答案事件订阅/悬浮窗未接（PR #48 待合并） |
+| RAG（RI-5） | **TESTED**：项目证据/通用知识分离、引用、降级，已接入回答运行时；Hybrid/置信度未做 |
+| 知识库（RI-4） | **TESTED**：FTS5 四类来源、过滤、去重；向量/Hybrid 未做 |
+| 代码分析（RI-3） | **TESTED**：Tree 扫描、敏感排除、静态符号、证据报告、v5 版本；UI/API 未做 |
+| GitHub 关联（RI-2） | **TESTED**：公开仓库读取、候选匹配、v4 状态存储；Core API/OAuth UI 未做 |
+| 简历解析（RI-1） | **TESTED**：后端/API/最小桌面 UI、规则项目提取；未做 LLM 抽取 |
+| LLM Review / 问答 | **TESTED（Mock）**：Answer Runtime + Review 门禁 + RAG 注入 + SSE 流式 + 取消 + 答案事件协议；真实 DeepSeek 非流式/Review PASS，真实流式 **BLOCKED**（无 Key） |
 | 30 分钟 ASR 联合测试 | **PASS**（真实 WASAPI + 连接复用 + 转写落库；TTS 音频） |
 | 60 分钟 ASR 联合测试 | **PASS**（双来源 + 连接复用 + 转写落库；TTS 音频，非真人双讲） |
 | 进程级 loopback（按进程采集） | 能力探测已实现；目标应用 **NOT_VERIFIED** |
@@ -46,14 +48,16 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 | Segment 延迟（合成 TTS） | **已测**：Aliyun finalization P50 771.9ms / P95 2,228.2ms；非会议实时延迟 |
 | 真实会议 WER | **NOT_MEASURED** |
 | 腾讯会议 / 微信 PC 兼容 | **NOT_VERIFIED** |
-| DeepSeek 问答、悬浮窗 | 尚未实现 |
+| 桌面悬浮窗（四区布局/快捷键/内容保护） | 尚未实现（V2.0 阶段五） |
 
-性能目标（P50 < 1s / P95 < 2s）在后续阶段测量，**当前没有任何延迟数据**，详见 [TEST_PLAN.md](TEST_PLAN.md)。
+性能目标（问题识别至首 Token P50 < 1s / P95 < 2s）尚未在真实环境测量；现有延迟数据仅为 ASR Segment 级合成 TTS 测量，详见 [TEST_PLAN.md](TEST_PLAN.md) 与 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)。
 
 ## 设计文档
 
 | 文档 | 内容 |
 |---|---|
+| [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) | **功能完成度统一入口**（NOT_STARTED / IN_PROGRESS / IMPLEMENTED / TESTED / VERIFIED / BLOCKED）与真实环境验证记录 |
+| [docs/AUDIT_V2.md](docs/AUDIT_V2.md) | V2.0 全仓库审计：架构、重复功能、技术债、安全风险、测试覆盖、分阶段计划 |
 | [ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md) | 对 DeepSeek Harness 仓库的事实审查、可复用模块、风险与未知问题 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 目标架构：双模式、三进程、数据流、安全与隐私模型 |
 | [PLUGIN_API.md](PLUGIN_API.md) | Harness 插件契约、事件协议 v1、Provider 接口、运行时配置 |
@@ -124,13 +128,13 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 
 ## 测试
 
-| 范围 | 命令 | 当前结果 |
+| 范围 | 命令 | 当前结果（2026-12-26 基线） |
 |---|---|---|
-| Python（协议 + Core + 音频 + 控制面 + ASR + 问题检测） | `uv run pytest -q` | 372 passed, 3 skipped |
+| Python（协议 + Core + 音频 + 控制面 + ASR + 检测 + 回答 + 知识库/简历/GitHub） | `uv run pytest -q` | 545 passed, 3 skipped |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
-| 协议（TypeScript） | `pnpm -C packages/protocol test` | 28 passed |
-| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 11 passed |
+| 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
+| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 15 passed |
 | 类型检查 | `pnpm -r --if-present run typecheck` | 通过（含 vue-tsc） |
 | 握手端到端 | `pwsh -File scripts/e2e-smoke.ps1` | PASS |
 | 音频端到端（60s） | `pwsh -File scripts/e2e-audio.ps1 -Seconds 60` | PASS：2995 帧、注入 6 次丢帧全部识别 |
@@ -166,10 +170,10 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 | P2-C.2 最终加固（锁外 spawn、任务绑定、票据边界） | 完成 |
 | P2-D / P2-D.1 音频可靠性 | 按来源统计、Channel、稳定性、设备恢复策略与 loopback 能力探测完成；实机热插拔与目标应用验证 NOT_VERIFIED |
 | P3 / P3.2.2 流式 ASR | VAD、会话级 Provider 运行时、Deepgram 参数与自检脚本完成；真实识别 **NOT_VERIFIED**（无 Key） |
-| P4 问题检测 | 未开始 |
-| P5 DeepSeek 问答 | 未开始 |
-| P6 Electron 悬浮窗 | 未开始 |
+| P4 问题检测 | 完成（TESTED：规则检测/分类/追问/状态机；人工标注集，非真实会议） |
+| P5 DeepSeek 问答 | 完成（TESTED Mock：Answer Runtime/Review/RAG/SSE/取消/答案事件；真实流式 BLOCKED 无 Key） |
+| P6 Electron 悬浮窗 | 未完成（仅骨架；答案事件客户端见未合并 PR #48） |
 | P7 Harness 集成 | 未开始 |
 | P8 独立运行 | 未开始 |
-| P9 性能优化 | 未开始 |
+| P9 性能优化 | 未开始（V2.0 阶段七） |
 | P10 Windows 打包 | 未开始 |
