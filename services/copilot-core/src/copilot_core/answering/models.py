@@ -44,6 +44,10 @@ class AnswerTask:
     provisional: bool = False
     # V2.1.1：后台 Review 在已有输出后拒绝，最终风险不得标记为 safe。
     review_rejected: bool = False
+    # V2.1.2：失败是否可重试（供 Provisional 控制器做受控重试判断）。
+    error_retryable: bool = False
+    # V2.1.2：已完成草稿被 Final 否定后撤销。
+    revoked: bool = False
 
     def next_sequence(self) -> int:
         self.sequence += 1

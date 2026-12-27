@@ -730,7 +730,17 @@ class _ScriptedProvider:
         return None
 
 
-def _segment(segment_id: str, *, end_silence_ms: int = 300) -> SpeechSegment:
+def _segment(
+    segment_id: str,
+    *,
+    end_silence_ms: int = 300,
+    last_speech_end_ts_ns: int = 0,
+    vad_end_ts_ns: int = 0,
+    created_at: float | None = None,
+) -> SpeechSegment:
+    kwargs: dict[str, Any] = {}
+    if created_at is not None:
+        kwargs["created_at"] = created_at
     return SpeechSegment(
         segment_id=segment_id,
         source="loopback",
@@ -743,6 +753,9 @@ def _segment(segment_id: str, *, end_silence_ms: int = 300) -> SpeechSegment:
         peak_dbfs=-12.0,
         rms_dbfs=-20.0,
         end_silence_ms=end_silence_ms,
+        last_speech_end_ts_ns=last_speech_end_ts_ns,
+        vad_end_ts_ns=vad_end_ts_ns,
+        **kwargs,
     )
 
 
@@ -1315,3 +1328,654 @@ async def test_core_restart_releases_old_session_and_continues() -> None:
     assert runtime2.history("sess_new")[-1]["state"] == "completed"
     assert runtime2.metrics()["trackedTasks"] >= 1
     await runtime2.close()
+
+# ---------------------------------------------------------------------------
+# V2.1.2：Provisional 生命周期、Final 撤销/确认、延迟指标与回归场景
+# ---------------------------------------------------------------------------
+
+
+class _RetryableFailure(Exception):
+    code = "network_error"
+    retryable = True
+
+
+class _FlakyProvider:
+    """前 failures 次抛可重试错误，之后正常流式输出。"""
+
+    def __init__(self, failures: int, chunks: list[str] | None = None) -> None:
+        self.failures = failures
+        self.calls = 0
+        self.chunks = chunks or ["重试后首段。", "补全。"]
+
+    async def stream(self, *, question: Question, context: AnswerContext):
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise _RetryableFailure("network down")
+        for chunk in self.chunks:
+            yield chunk
+
+
+async def test_v212_same_segment_partials_never_duplicate_requests() -> None:
+    provider = FakeProvider(["草稿首段。", "补全。"], delay=0.02)
+    runtime, _recorder, _engine, controller, _provider = _provisional_setup(provider)
+    first = await controller.on_partial(
+        segment_id="seg_a", source="loopback", text="请解释 Vue3 的响应式原理"
+    )
+    assert first is None
+    created_ids = []
+    for _ in range(20):
+        request_id = await controller.on_partial(
+            segment_id="seg_a", source="loopback", text="请解释 Vue3 的响应式原理"
+        )
+        if request_id:
+            created_ids.append(request_id)
+    assert len(created_ids) == 1
+    await wait_state(runtime, created_ids[0], "completed")
+    # 临时答案完成后继续发送 Partial，不得再创建模型请求
+    for _ in range(5):
+        assert (
+            await controller.on_partial(
+                segment_id="seg_a", source="loopback", text="请解释 Vue3 的响应式原理"
+            )
+            is None
+        )
+    assert provider.calls == 1
+    assert controller.metrics()["created"] == 1
+    assert controller.metrics()["duplicateSuppressed"] >= 20
+    await runtime.close()
+
+
+async def test_v212_concurrent_partials_create_only_one_request() -> None:
+    provider = FakeProvider(["草稿首段。"], delay=0.03)
+    runtime, _recorder, _engine, controller, _provider = _provisional_setup(provider)
+    await controller.on_partial(
+        segment_id="seg_a", source="loopback", text="请解释 Vue3 的响应式原理"
+    )
+    results = await asyncio.gather(
+        controller.on_partial(segment_id="seg_a", source="loopback", text="请解释 Vue3 的响应式原理"),
+        controller.on_partial(segment_id="seg_a", source="loopback", text="请解释 Vue3 的响应式原理"),
+        controller.on_partial(segment_id="seg_a", source="loopback", text="请解释 Vue3 的响应式原理"),
+    )
+    created = [item for item in results if item is not None]
+    assert len(created) == 1
+    await asyncio.sleep(0.02)
+    assert provider.calls == 1
+    await runtime.close()
+
+
+async def test_v212_failure_allows_bounded_retry_then_blocks() -> None:
+    # 第 1 次失败 → 允许一次受控重试并成功
+    provider = _FlakyProvider(failures=1)
+    runtime, _recorder, _engine, controller, _provider = _provisional_setup(provider)  # type: ignore[arg-type]
+    assert (
+        await controller.on_partial(
+            segment_id="seg_r", source="loopback", text="请解释 Vue3 的响应式原理"
+        )
+        is None
+    )
+    first = await controller.on_partial(
+        segment_id="seg_r", source="loopback", text="请解释 Vue3 的响应式原理"
+    )
+    assert first is not None
+    await wait_state(runtime, first, "failed")
+    status = runtime.status(first)
+    assert status is not None and status["retryable"] is True
+    retry = await controller.on_partial(
+        segment_id="seg_r", source="loopback", text="请解释 Vue3 的响应式原理"
+    )
+    assert retry is not None and retry != first
+    await wait_state(runtime, retry, "completed")
+    assert provider.calls == 2
+    assert controller.metrics()["retries"] == 1
+    await runtime.close()
+
+    # 两次都失败（达到 max_retries=1）→ 禁止再次请求
+    always_fail = _FlakyProvider(failures=99)
+    runtime2, _r2, _e2, controller2, _p2 = _provisional_setup(always_fail)  # type: ignore[arg-type]
+    await controller2.on_partial(segment_id="seg_f", source="loopback", text="请解释 Vue3 的响应式原理")
+    attempt1 = await controller2.on_partial(
+        segment_id="seg_f", source="loopback", text="请解释 Vue3 的响应式原理"
+    )
+    assert attempt1 is not None
+    await wait_state(runtime2, attempt1, "failed")
+    attempt2 = await controller2.on_partial(
+        segment_id="seg_f", source="loopback", text="请解释 Vue3 的响应式原理"
+    )
+    assert attempt2 is not None
+    await wait_state(runtime2, attempt2, "failed")
+    assert (
+        await controller2.on_partial(
+            segment_id="seg_f", source="loopback", text="请解释 Vue3 的响应式原理"
+        )
+        is None
+    )
+    assert always_fail.calls == 2
+    assert controller2.metrics()["retryBlocked"] >= 1
+    await runtime2.close()
+
+
+async def test_v212_different_segments_are_isolated_and_reset_cleans_state() -> None:
+    provider = FakeProvider(["草稿首段。", "补全。"], delay=0.02)
+    runtime, _recorder, _engine, controller, _provider = _provisional_setup(provider)
+    old = await _stable_partial(controller, "seg_old", "请解释 Vue3 的响应式原理")
+    await asyncio.sleep(0.01)
+    new = await _stable_partial(controller, "seg_new", "Redis 缓存穿透怎么解决？")
+    assert old is not None and new is not None and old != new
+    await wait_state(runtime, new, "completed")
+    assert runtime.status(old)["state"] == "cancelled"
+    assert provider.calls == 2
+    assert controller.metrics()["created"] == 2
+    assert controller.metrics()["activeStates"] == 2
+
+    # Session reset：取消/撤销未完成状态并清空，新会话不继承旧状态
+    long_provider = FakeProvider(["慢草稿。"], delay=0.2)
+    runtime2, _r2, _engine2, controller2, _p2 = _provisional_setup(long_provider)
+    pending = await _stable_partial(controller2, "seg_pending", "请解释 Vue3 的响应式原理")
+    assert pending is not None
+    cancelled = await controller2.reset()
+    assert cancelled == 1
+    assert runtime2.status(pending)["state"] == "cancelled"
+    assert controller2.metrics()["activeStates"] == 0
+    assert controller2.metrics()["closedSegments"] == 0
+    fresh = await _stable_partial(controller2, "seg_fresh", "请解释 Vue3 的响应式原理")
+    assert fresh is not None and fresh != pending
+    await wait_state(runtime2, fresh, "completed")
+    await runtime.close()
+    await runtime2.close()
+
+
+async def test_v212_completed_draft_revoked_when_final_rejects_question() -> None:
+    runtime, recorder, _engine, controller, provider = _provisional_setup(
+        FakeProvider(["完整草稿答案。"])
+    )
+    request_id = await _stable_partial(controller, "seg_b", "请解释 Vue3 的响应式原理")
+    assert request_id is not None
+    await wait_state(runtime, request_id, "completed")
+    completed = recorder.of("answer.completed")[-1]
+    assert completed.payload.get("draft") is True
+    decision = await controller.on_final(
+        segment_id="seg_b",
+        source="loopback",
+        text="嗯其实就是随便说说",
+        question=None,
+        session_id="sess_standalone",
+    )
+    assert decision.action == "cancel" and decision.request_id == request_id
+    assert provider.calls == 1
+    status = runtime.status(request_id)
+    assert status is not None
+    assert status["state"] == "cancelled"
+    assert status["revoked"] is True
+    cancelled = recorder.of("answer.cancelled")[-1]
+    assert cancelled.payload["reason"] == "review_rejected"
+    assert cancelled.payload.get("draft") is True
+    entry = runtime.history("sess_standalone")[-1]
+    assert entry["state"] == "cancelled"
+    assert entry["revoked"] is True
+    assert entry["answer"] == ""
+    await runtime.close()
+
+
+async def test_v212_completed_draft_confirmed_reuses_without_new_request() -> None:
+    runtime, recorder, engine, controller, provider = _provisional_setup(
+        FakeProvider(["完整草稿答案。"])
+    )
+    request_id = await _stable_partial(controller, "seg_c", "请解释 Vue3 的响应式原理")
+    assert request_id is not None
+    await wait_state(runtime, request_id, "completed")
+    final_question, _ = engine.ingest_final(
+        segment_id="seg_c", source="loopback", text="请解释一下 Vue3 的响应式原理。"
+    )
+    assert final_question is not None
+    decision = await controller.on_final(
+        segment_id="seg_c",
+        source="loopback",
+        text=final_question.text,
+        question=final_question,
+        session_id="sess_standalone",
+    )
+    assert decision.action == "reuse"
+    assert provider.calls == 1
+    status = runtime.status(request_id)
+    assert status is not None
+    assert status["state"] == "completed" and status["provisional"] is False
+    assert recorder.of("answer.delta")[-1].payload.get("draft") is False
+    entry = runtime.history("sess_standalone")[-1]
+    assert entry["state"] == "completed" and entry["answer"] == "完整草稿答案。"
+    await runtime.close()
+
+
+async def test_v212_completed_draft_replaced_when_final_differs() -> None:
+    runtime, recorder, engine, controller, provider = _provisional_setup(
+        FakeProvider(["完整草稿答案。"])
+    )
+    old = await _stable_partial(controller, "seg_d", "请解释 Vue3 的响应式原理")
+    assert old is not None
+    await wait_state(runtime, old, "completed")
+    final_question, _ = engine.ingest_final(
+        segment_id="seg_d", source="loopback", text="MySQL 索引失效有哪些常见场景？"
+    )
+    assert final_question is not None
+    decision = await controller.on_final(
+        segment_id="seg_d",
+        source="loopback",
+        text=final_question.text,
+        question=final_question,
+        session_id="sess_standalone",
+    )
+    assert decision.action == "regenerate"
+    old_status = runtime.status(old)
+    assert old_status is not None and old_status["state"] == "cancelled"
+    assert old_status["revoked"] is True
+    cancelled = recorder.of("answer.cancelled")[-1]
+    assert cancelled.payload["reason"] == "superseded"
+    assert cancelled.payload.get("draft") is True
+    new_request = await runtime.submit_question(final_question, session_id="sess_standalone")
+    assert new_request != old
+    await wait_state(runtime, new_request, "completed")
+    assert provider.calls == 2
+    assert runtime.metrics()["oldAnswerOverwrites"] == 0
+    old_events = [event.type for event in recorder.events if event.request_id == old]
+    assert old_events[-1] == "answer.cancelled"
+    history = {item["requestId"]: item for item in runtime.history("sess_standalone")}
+    assert history[old]["answer"] == "" and history[old]["revoked"] is True
+    await runtime.close()
+
+
+async def test_v212_final_before_partial_and_late_partial_are_ignored() -> None:
+    runtime, _recorder, engine, controller, provider = _provisional_setup(
+        FakeProvider(["草稿。"])
+    )
+    final_question, _ = engine.ingest_final(
+        segment_id="seg_late", source="loopback", text="请解释 Vue3 的响应式原理。"
+    )
+    assert final_question is not None
+    decision = await controller.on_final(
+        segment_id="seg_late",
+        source="loopback",
+        text=final_question.text,
+        question=final_question,
+        session_id="sess_standalone",
+    )
+    assert decision.action == "none"
+    # Final 之后的迟到 Partial 不得重新创建草稿
+    assert (
+        await _stable_partial(controller, "seg_late", "请解释 Vue3 的响应式原理") is None
+    )
+    assert provider.calls == 0
+    await runtime.close()
+
+
+def test_v212_latency_provisional_confirmed_metrics_and_t6_t7_once() -> None:
+    tracker = EndToEndLatencyTracker(environment="mock")
+    now = time.monotonic()
+    tracker.mark_audio_end(
+        "seg_c",
+        source="loopback",
+        vad_end_monotonic=now,
+        end_silence_ms=999,
+        last_speech_monotonic=now - 0.3,
+    )
+    sample = tracker._samples[-1]
+    assert sample["t0Source"] == "vad"
+    assert abs((sample["t1Mono"] - sample["t0Mono"]) - 300.0) < 1.0
+    tracker.mark_detection("seg_c", "qp")
+    tracker.mark_runtime_start(
+        question_id="qp", request_id="req_p", started_at=now, segment_id="seg_c", provider="MockProvider"
+    )
+    tracker.mark_first_token("req_p")
+    tracker.mark_asr_final("seg_c")
+    tracker.mark_detection("seg_c", "qf")
+    assert tracker.mark_draft_confirmed("req_p") is True
+    tracker.mark_terminal("req_p", "completed")
+    now_ms = time.time() * 1000
+    assert tracker.mark_client("req_p", received_at_ms=now_ms + 1, displayed_at_ms=now_ms + 12) is True
+    # 同一请求重复上报被拒绝，T6/T7 只记录一次
+    assert tracker.mark_client("req_p", received_at_ms=now_ms + 5, displayed_at_ms=now_ms + 99) is False
+    metrics = tracker.metrics()
+    assert metrics["environment"] == "mock"
+    assert metrics["providers"] == ["MockProvider"]
+    assert metrics["t0Source"] == {"vad": 1, "estimated": 0, "missing": 0}
+    provisional = metrics["provisional"]
+    assert provisional["created"] == 1
+    assert provisional["confirmed"] == 1
+    assert provisional["reuseRate"] == 1.0
+    assert provisional["replaceRate"] == 0.0
+    assert provisional["cancelRate"] == 0.0
+    assert provisional["failureRate"] == 0.0
+    assert provisional["denominator"] == "provisionalCreated"
+    assert metrics["draftSamples"] == 1
+    assert metrics["draftFirstDisplay"]["samples"] == 1
+    assert metrics["draftFirstDisplay"]["p90Ms"] is not None
+    assert metrics["provisionalConfirmed"]["count"] == 1
+    assert metrics["provisionalConfirmed"]["speechEndToFirstDisplay"]["samples"] == 1
+    assert metrics["provisionalConfirmed"]["finalConfirmLatency"]["samples"] == 1
+    # 已确认草稿计入正式首段显示（真实用户体验），但不混入 ASR Final→首段显示
+    assert metrics["speechEndToFirstDisplay"]["samples"] == 1
+    assert metrics["speechEndToFirstDisplayRealT0"]["samples"] == 1
+    assert metrics["asrFinalToFirstDisplay"]["samples"] == 0
+    assert metrics["withDisplay"] == 0
+    assert metrics["duplicateModelRequests"] == 0
+
+
+def test_v212_latency_replaced_cancelled_failed_and_estimated_t0() -> None:
+    tracker = EndToEndLatencyTracker(environment="mock")
+    now = time.monotonic()
+    # 被替换草稿 + 正式回答
+    tracker.mark_audio_end("seg_r", source="loopback", vad_end_monotonic=now, end_silence_ms=300)
+    assert tracker._samples[-1]["t0Source"] == "estimated"
+    tracker.mark_detection("seg_r", "qp")
+    tracker.mark_runtime_start(
+        question_id="qp", request_id="old", started_at=now, segment_id="seg_r", provider="FakeProvider"
+    )
+    tracker.mark_first_token("old")
+    client_ms = time.time() * 1000
+    tracker.mark_client("old", received_at_ms=client_ms, displayed_at_ms=client_ms + 5)
+    tracker.mark_asr_final("seg_r")
+    tracker.mark_detection("seg_r", "qf")
+    assert tracker.mark_draft_replaced("old") is True
+    tracker.mark_terminal("old", "cancelled", draft=True)
+    tracker.mark_runtime_start(
+        question_id="qf", request_id="new", started_at=time.monotonic(), segment_id="seg_r", provider="FakeProvider"
+    )
+    tracker.mark_first_token("new")
+    tracker.mark_terminal("new", "completed")
+    client_ms2 = time.time() * 1000
+    tracker.mark_client("new", received_at_ms=client_ms2, displayed_at_ms=client_ms2 + 7)
+    # 被撤销草稿
+    tracker.mark_audio_end("seg_x", source="loopback", vad_end_monotonic=now, end_silence_ms=300)
+    tracker.mark_detection("seg_x", "qx")
+    tracker.mark_runtime_start(
+        question_id="qx", request_id="rx", started_at=now, segment_id="seg_x", provider="FakeProvider"
+    )
+    tracker.mark_asr_final("seg_x")
+    tracker.mark_draft_cancelled("rx")
+    tracker.mark_terminal("rx", "cancelled", draft=True)
+    # 失败草稿
+    tracker.mark_audio_end("seg_f", source="loopback", vad_end_monotonic=now, end_silence_ms=300)
+    tracker.mark_detection("seg_f", "qfail")
+    tracker.mark_runtime_start(
+        question_id="qfail", request_id="rf", started_at=now, segment_id="seg_f", provider="FakeProvider"
+    )
+    tracker.mark_terminal("rf", "failed", draft=True)
+
+    metrics = tracker.metrics()
+    provisional = metrics["provisional"]
+    assert provisional["created"] == 3
+    assert provisional["replaced"] == 1
+    assert provisional["cancelled"] == 1
+    assert provisional["failed"] == 1
+    assert provisional["confirmed"] == 0
+    assert provisional["replaceRate"] == 0.333
+    assert provisional["cancelRate"] == 0.333
+    assert provisional["failureRate"] == 0.333
+    assert metrics["duplicateModelRequests"] == 0
+    assert metrics["oldAnswerOverwrites"] == 0
+    # 正式首段显示只包含 normal_answer，不混入被替换/撤销/失败草稿
+    assert metrics["speechEndToFirstDisplay"]["samples"] == 1
+    assert metrics["asrFinalToFirstDisplay"]["samples"] == 1
+    assert metrics["withDisplay"] == 1
+    assert metrics["draftFirstDisplay"]["samples"] == 1
+    assert metrics["finalResolutionLatency"]["samples"] == 2  # replaced + cancelled
+    assert metrics["t0Source"]["estimated"] >= 3
+    assert metrics["speechEndToFirstDisplayRealT0"]["samples"] == 0
+    assert metrics["byProvider"]["FakeProvider"]["samples"] == 4
+
+
+def test_v212_latency_counts_duplicate_model_requests() -> None:
+    tracker = EndToEndLatencyTracker(environment="mock")
+    now = time.monotonic()
+    tracker.mark_audio_end("seg_dup", source="loopback", vad_end_monotonic=now, last_speech_monotonic=now - 0.3)
+    tracker.mark_detection("seg_dup", "q1")
+    tracker.mark_runtime_start(question_id="q1", request_id="r1", started_at=now, segment_id="seg_dup")
+    # 旧临时请求未终结时同一 Segment 再次启动：必须计为重复模型请求
+    tracker.mark_runtime_start(question_id="q2", request_id="r2", started_at=now, segment_id="seg_dup")
+    metrics = tracker.metrics()
+    assert metrics["duplicateModelRequests"] == 1
+    assert metrics["provisional"]["created"] == 2
+
+
+async def test_v212_asr_manager_uses_real_last_speech_frame_for_t0() -> None:
+    pipeline = _FakePipeline()
+    collector = _Collector()
+    provider = _ScriptedProvider([(0, "请解释 Vue3 的响应式原理", True, 0.95)])
+    tickets = TicketIssuer()
+    tickets.begin_session()
+    tracker = EndToEndLatencyTracker(environment="mock")
+    manager = AsrManager(
+        pipeline=pipeline,
+        tickets=tickets,
+        provider=provider,
+        generation=1,
+        broadcast=collector,
+        retry_backoff_seconds=0.0,
+        latency=tracker,
+    )
+    assert await manager.start() is True
+    created = time.monotonic()
+    pipeline.push(
+        _segment(
+            "seg_real",
+            end_silence_ms=300,
+            last_speech_end_ts_ns=2_000_000_000,
+            vad_end_ts_ns=2_300_000_000,
+            created_at=created,
+        )
+    )
+    deadline = asyncio.get_running_loop().time() + 2
+    while not collector.of("asr.final"):
+        assert asyncio.get_running_loop().time() < deadline
+        await asyncio.sleep(0.01)
+    await manager.stop()
+    metrics = tracker.metrics()
+    assert metrics["t0Source"]["vad"] >= 1
+    sample = tracker._samples[-1]
+    assert sample["t0Source"] == "vad"
+    assert abs((sample["t1Mono"] - sample["t0Mono"]) - 300.0) < 1.0
+
+    # 缺少真实最后语音帧时必须明确标记 estimated，不得伪造真实 T0
+    pipeline2 = _FakePipeline()
+    collector2 = _Collector()
+    tickets2 = TicketIssuer()
+    tickets2.begin_session()
+    tracker2 = EndToEndLatencyTracker(environment="mock")
+    manager2 = AsrManager(
+        pipeline=pipeline2,
+        tickets=tickets2,
+        provider=_ScriptedProvider([(0, "什么是闭包", True, 0.9)]),
+        generation=1,
+        broadcast=collector2,
+        retry_backoff_seconds=0.0,
+        latency=tracker2,
+    )
+    assert await manager2.start() is True
+    pipeline2.push(_segment("seg_est", end_silence_ms=300))
+    deadline = asyncio.get_running_loop().time() + 2
+    while not collector2.of("asr.final"):
+        assert asyncio.get_running_loop().time() < deadline
+        await asyncio.sleep(0.01)
+    await manager2.stop()
+    assert tracker2.metrics()["t0Source"]["estimated"] >= 1
+    assert tracker2._samples[-1]["t0Source"] == "estimated"
+
+
+def test_v212_vad_segment_records_real_last_speech_and_vad_end_timestamps() -> None:
+    segmenter = Segmenter(start_ms=40, end_silence_ms=300)
+    events = _feed(segmenter, "loopback", 0, 20, 8000)
+    assert _segments(events) == []
+    emitted: list[SpeechSegment] = []
+    for index in range(20, 45):
+        result = segmenter.push(_frame("loopback", index, index * 20, 0))
+        emitted.extend(_segments(result))
+        if emitted:
+            break
+    assert len(emitted) == 1
+    segment = emitted[0]
+    assert segment.end_ts_ns == 380_000_000  # 最后一帧有效语音起点
+    assert segment.last_speech_end_ts_ns == 400_000_000  # 最后一帧有效语音结束
+    assert segment.vad_end_ts_ns - segment.last_speech_end_ts_ns == segment.end_silence_ms * 1_000_000
+    assert segment.end_silence_ms == 300
+
+
+async def test_v212_scenario_a_partial_draft_confirmed_with_metrics() -> None:
+    tracker = EndToEndLatencyTracker(environment="mock")
+    provider = FakeProvider(["第一段核心结论。", "后续补充。"], delay=0.02)
+    recorder = Recorder()
+    runtime = AnswerRuntime(provider=provider, publish=recorder.publish, latency=tracker)
+    engine = QuestionEngine(generation=1)
+    controller = ProvisionalAnswerController(
+        runtime=runtime,
+        engine=engine,
+        config=ProvisionalConfig(enabled=True),
+        sources={"loopback"},
+    )
+    tracker.mark_audio_end("seg_a", source="loopback", vad_end_monotonic=time.monotonic(), last_speech_monotonic=time.monotonic() - 0.3)
+    assert await controller.on_partial(segment_id="seg_a", source="loopback", text="请解释 Vue3 的响应式原理") is None
+    request_id = await controller.on_partial(
+        segment_id="seg_a", source="loopback", text="请解释 Vue3 的响应式原理"
+    )
+    assert request_id is not None
+    tracker.mark_detection("seg_a", runtime.status(request_id)["questionId"])
+    await asyncio.sleep(0.03)
+    final_question, _ = engine.ingest_final(
+        segment_id="seg_a", source="loopback", text="请解释一下 Vue3 的响应式原理。"
+    )
+    assert final_question is not None
+    tracker.mark_asr_final("seg_a")
+    tracker.mark_detection("seg_a", final_question.id)
+    decision = await controller.on_final(
+        segment_id="seg_a",
+        source="loopback",
+        text=final_question.text,
+        question=final_question,
+        session_id="sess_standalone",
+    )
+    assert decision.action == "reuse"
+    await wait_state(runtime, request_id, "completed")
+    client_ms = time.time() * 1000
+    assert tracker.mark_client(request_id, received_at_ms=client_ms, displayed_at_ms=client_ms + 5)
+    assert provider.calls == 1
+    metrics = tracker.metrics()
+    assert metrics["duplicateModelRequests"] == 0
+    assert metrics["provisional"]["created"] == 1
+    assert metrics["provisional"]["confirmed"] == 1
+    assert metrics["provisional"]["reuseRate"] == 1.0
+    assert metrics["provisionalConfirmed"]["finalConfirmLatency"]["samples"] == 1
+    await runtime.close()
+
+
+async def test_v212_scenario_c_final_changed_old_request_cannot_overwrite_new() -> None:
+    provider = FakeProvider(["旧草稿第一段。", "旧草稿第二段。"], delay=0.04)
+    runtime, recorder, engine, controller, _provider = _provisional_setup(provider)
+    old = await _stable_partial(controller, "seg_c", "请解释 Vue3 的响应式原理")
+    assert old is not None
+    await asyncio.sleep(0.01)
+    final_question, _ = engine.ingest_final(
+        segment_id="seg_c", source="loopback", text="Redis 缓存穿透怎么解决？"
+    )
+    assert final_question is not None
+    decision = await controller.on_final(
+        segment_id="seg_c",
+        source="loopback",
+        text=final_question.text,
+        question=final_question,
+        session_id="sess_standalone",
+    )
+    assert decision.action == "regenerate"
+    new = await runtime.submit_question(final_question, session_id="sess_standalone")
+    await wait_state(runtime, new, "completed")
+    assert provider.calls == 2
+    old_events = [event.type for event in recorder.events if event.request_id == old]
+    assert "answer.completed" not in old_events
+    assert old_events[-1] == "answer.cancelled"
+    assert recorder.of("answer.completed")[-1].request_id == new
+    assert runtime.metrics()["oldAnswerOverwrites"] == 0
+    assert runtime.metrics()["staleDeltaSuppressed"] >= 0
+    await runtime.close()
+
+
+async def test_v212_scenario_d_consecutive_questions_no_cross_state() -> None:
+    provider = FakeProvider(["首段。", "补充。"], delay=0.01)
+    runtime, _recorder, engine, controller, _provider = _provisional_setup(provider)
+    requests: list[str] = []
+    for index, text in enumerate(
+        ["请解释 Vue3 的响应式原理", "Redis 缓存穿透怎么解决？", "MySQL 索引失效有哪些常见场景？"]
+    ):
+        segment = f"seg_q{index}"
+        request_id = await _stable_partial(controller, segment, text)
+        assert request_id is not None
+        requests.append(request_id)
+        final_question, _ = engine.ingest_final(segment_id=segment, source="loopback", text=text + "。")
+        if final_question is not None:
+            decision = await controller.on_final(
+                segment_id=segment,
+                source="loopback",
+                text=final_question.text,
+                question=final_question,
+                session_id="sess_standalone",
+            )
+            assert decision.action in ("reuse", "none")
+        await wait_state(runtime, request_id, "completed")
+    assert len(set(requests)) == 3
+    assert provider.calls == 3
+    assert runtime.metrics()["oldAnswerOverwrites"] == 0
+    assert controller.metrics()["activeStates"] == 3
+    await runtime.close()
+
+
+async def test_v212_scenario_e_1000_segments_bounded_state() -> None:
+    provider = FakeProvider(["答案。"])
+    tracker = EndToEndLatencyTracker(max_samples=50, environment="mock")
+    recorder = Recorder()
+    runtime = AnswerRuntime(
+        provider=provider,
+        publish=recorder.publish,
+        latency=tracker,
+        cleanup_keep=20,
+        max_history=10,
+    )
+    engine = QuestionEngine(generation=1)
+    controller = ProvisionalAnswerController(
+        runtime=runtime,
+        engine=engine,
+        config=ProvisionalConfig(enabled=True, max_segments=16, max_retries=0),
+        sources={"loopback"},
+    )
+    for index in range(1000):
+        segment = f"seg_load_{index}"
+        await controller.on_partial(segment_id=segment, source="loopback", text="请解释 Vue3 的响应式原理")
+        await controller.on_partial(segment_id=segment, source="loopback", text="请解释 Vue3 的响应式原理")
+        final_question, _ = engine.ingest_final(
+            segment_id=segment, source="loopback", text="请解释 Vue3 的响应式原理。"
+        )
+        if final_question is not None:
+            await controller.on_final(
+                segment_id=segment,
+                source="loopback",
+                text=final_question.text,
+                question=final_question,
+                session_id="sess_load",
+            )
+        if index % 50 == 0:
+            await asyncio.sleep(0)
+    # 等待所有残留任务结束
+    pending_handles = list(runtime._handles.values())
+    if pending_handles:
+        await asyncio.wait(pending_handles, timeout=5)
+    await runtime.close()
+    controller_metrics = controller.metrics()
+    assert controller_metrics["activeStates"] <= 16
+    assert controller_metrics["closedSegments"] <= 64
+    assert len(controller._states) <= 16
+    assert len(controller._locks) <= 16 + 64
+    assert tracker.metrics()["samples"] <= 50
+    assert len(tracker._samples) <= 50
+    assert len(tracker._by_segment) <= 50
+    assert len(tracker._by_request) <= 50
+    runtime_metrics = runtime.metrics()
+    assert runtime_metrics["trackedTasks"] <= 21
+    assert runtime_metrics["trackedSessions"] <= 32
+    assert runtime_metrics["historySessions"] <= 32
+    assert len(runtime._handles) == 0
+    assert runtime_metrics["oldAnswerOverwrites"] == 0
+    assert tracker.metrics()["duplicateModelRequests"] == 0

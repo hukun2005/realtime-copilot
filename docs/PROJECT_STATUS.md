@@ -1,8 +1,8 @@
 # RealTime Copilot 项目状态（唯一事实入口）
 
-> 更新：2026-12-26（V2.1 阶段一至阶段八已分阶段 PR 交付，**未合并**，等待审查；V2.0 全部能力已在 main）。
+> 更新：2026-12-27（V2.0 全部能力、V2.1 PR #55–#62、V2.1.1 PR #63 均已合并到 `main`；**V2.1.2 合并后质量治理在分支 `fix/v2.1.2-provisional-lifecycle-latency` 待审查，未合并**）。
 > 本文件是功能完成度的统一入口；README / TEST_PLAN / IMPLEMENTATION_PLAN 中的状态以本文件为准。
-> 配套文档：[AUDIT_V2.md](AUDIT_V2.md)（审计，含 V2.1 缺陷清单）、[PERFORMANCE.md](PERFORMANCE.md)（性能/资源/评测）、[ACCEPTANCE_V2.md](ACCEPTANCE_V2.md)（Windows 实机验收清单）、[DELIVERY_V2_1.md](DELIVERY_V2_1.md)（V2.1 最终交付报告）。
+> 配套文档：[AUDIT_V2.md](AUDIT_V2.md)（审计，含 V2.1 缺陷清单）、[PERFORMANCE.md](PERFORMANCE.md)（性能/资源/评测/T0–T7 延迟规范）、[ACCEPTANCE_V2.md](ACCEPTANCE_V2.md)（Windows 实机验收清单）、[DELIVERY_V2_1.md](DELIVERY_V2_1.md)（V2.1 交付报告与 V2.1.2 治理摘要）。
 
 ## 1. 状态定义
 
@@ -21,12 +21,13 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| Python（协议 + Core） | `uv run pytest -q` | 611 passed, 3 skipped（V2 全部合并到 main 后） |
+| Python（协议 + Core） | `uv run pytest -q` | **720 passed, 3 skipped**（V2.1.2 分支，含 17 个新增 V2.1.2 用例） |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# 音频进程 | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
-| 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
-| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 33 passed（含悬浮窗 14 个新测试，main 已合并 PR #53）；V2.1 分支为 **51 passed** |
-| 类型检查 | `pnpm -r --if-present run typecheck` | 通过 |
+| 协议（TypeScript） | `pnpm -C packages/protocol build && pnpm -C packages/protocol test` | 35 passed（V2.1.2 新增可选 `draft` 字段并重新生成，生成产物无 diff） |
+| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | **68 passed**（10 文件，含 V2.1.2 T6/T7 与草稿撤销测试） |
+| 类型检查 / 桌面构建 | `pnpm -r --if-present run typecheck && pnpm -C apps/desktop build` | 通过 |
+| Windows 端到端（smoke/control） | `pwsh -NoProfile -File scripts/e2e-smoke.ps1 -Seconds 3` 等 | 见第 6.4 节（V2.1.2 复测记录） |
 
 ## 3. 功能状态清单
 
@@ -36,7 +37,7 @@
 |---|---|---|---|---|
 | 事件信封 / Schema 单一事实源 | TESTED | `schema/events.v1.json`、`src/index.ts`、`python/copilot_protocol/envelope.py` | `tests/protocol.spec.ts`、`test_protocol.py` | Schema → TS/Python 生成链可复现（生成后无 diff） |
 | 音频帧 v1（28B 头 + 640B PCM） | TESTED | `audio-frame.v1.md`、`audio/frame.py`、C# `AudioFrameCodec` | `test_audio_frame.py`、C# `ProtocolTests` | — |
-| Answer 事件协议（started/delta/completed/cancelled/failed/subscribe） | TESTED | `schema/events.v1.json`、`answering/protocol.py` | `test_answer_protocol.py`、`test_ws_answer.py` | **已修复**：Runtime 发出的 `answer.started` 缺 `questionType`、`answer.completed` 缺 `usage`，导致 `to_protocol` 校验失败、WS 答案流中断；`answer.cancelled.reason` 缺少内部原因 `review_rejected`（已扩展枚举并重新生成） |
+| Answer 事件协议（started/delta/completed/cancelled/failed/subscribe） | TESTED | `schema/events.v1.json`、`answering/protocol.py` | `test_answer_protocol.py`、`test_ws_answer.py`、`test_fast_response_v211.py` | **已修复**：Runtime 发出的 `answer.started` 缺 `questionType`、`answer.completed` 缺 `usage`，导致 `to_protocol` 校验失败、WS 答案流中断；`answer.cancelled.reason` 缺少内部原因 `review_rejected`（已扩展枚举并重新生成）。V2.1.1 为 `answer.started`/`answer.delta` 增加可选 `draft`；V2.1.2 为 `answer.completed`/`answer.cancelled` 增加可选 `draft`（向后兼容扩展，旧客户端忽略未知字段），用于已完成草稿保持草稿标记及撤销已完成草稿 |
 | 协议版本兼容策略 | TESTED | `envelope.py`、`ws/connection.py` | `test_ws.py` | v1 内新增 `review_rejected` 为向后兼容扩展 |
 
 ### 3.2 Copilot Core（services/copilot-core）
@@ -47,14 +48,14 @@
 | WebSocket 鉴权 / 心跳 / 角色隔离 | TESTED | `ws/connection.py`、`security.py` | `test_ws.py`、`test_ws_audio.py` | — |
 | 采集控制状态机 / sidecar 生命周期 | TESTED | `capture/controller.py`、`capture/state.py` | `test_capture_*.py` | 实机热插拔与设备切换 NOT_VERIFIED |
 | 音频接收 / 限速 / 统计 | TESTED | `audio/*` | `test_audio_*.py` | — |
-| ASR 运行时（Manager/协调器/Provider 注册表） | TESTED | `asr/*` | `test_asr*.py`、`test_aliyun*.py`、`test_deepgram*.py`、`test_asr_v2.py` | V2 已补：技术术语表 `asr/glossary.py`（空格/连写规范化 + 置信度/上下文门槛，保留原始与修订文本）、可重试错误重试（仅在片段尚未产出任何结果时，避免 revision 冲突）、final 延迟 P50/P95、修订记录 `GET /api/asr/revisions`；成本（token/计费）统计仍缺 |
+| ASR 运行时（Manager/协调器/Provider 注册表） | TESTED | `asr/*` | `test_asr*.py`、`test_aliyun*.py`、`test_deepgram*.py`、`test_asr_v2.py`、`test_asr_v21.py`、`test_fast_response_v211.py` | V2 已补：技术术语表 `asr/glossary.py`（空格/连写规范化 + 置信度/上下文门槛，保留原始与修订文本）、可重试错误重试、final 延迟 P50/P95、修订记录 `GET /api/asr/revisions`；V2.1 补数字规范化/partial 稳定性/延迟分解/过期片段/自适应句尾（`RTC_VAD_END_SILENCE_MS` 默认 300、`RTC_VAD_ADAPTIVE_END_SILENCE` 默认开）；V2.1.2 起 `SpeechSegment` 记录 `last_speech_end_ts_ns`/`vad_end_ts_ns`，T0 优先真实最后有效语音帧，缺失标记 `estimated`（不改变 VAD 切分行为）；成本（token/计费）统计仍缺 |
 | 问题检测触发策略（双来源） | TESTED | `app.py` | `test_answer_runtime_app.py` | 默认仅 `loopback`（面试官）触发回答，`RTC_QUESTION_SOURCES=loopback,mic` 或 `all` 可显式开启麦克风；避免用户本人回答误触发 |
 | 阿里云 Paraformer 实时 ASR | TESTED（真实 API：TTS 音频 PASS，见 BUILD_LOG） | `asr/aliyun.py` | `test_aliyun_*.py` | 真人会议识别质量 NOT_MEASURED |
 | Deepgram Provider | TESTED（Mock/单测）；真实连接 BLOCKED（无 Key） | `asr/deepgram.py` | `test_deepgram_*.py` | — |
 | 转写装配 / 缓冲 / SQLite 持久化 | TESTED | `transcript/*` | `test_transcript_*.py` | 原始识别结果与修订历史未单独保存 |
 | 问题检测（规则/分类/追问/状态机） | TESTED | `detection/classifier.py`、`engine.py`、`followup.py`、`state.py` | `test_detection*.py`、`test_answer_engine_v2.py` | V2 已补细粒度主题（系统设计/算法/数据库/网络/OS/代码实现/项目架构/HR/行为/英文问句）与语言判断、追问链（root→last）；**双来源 ASR final 仍均触发检测（PR3 修复：默认仅 loopback）** |
-| 流式回答任务（generation/取消/抢占） | TESTED | `answering/answer_runtime.py`、`models.py`、`publisher.py` | `test_answer_runtime.py`、`test_publisher.py`、`test_answer_engine_v2.py` | V2 已补：整体超时（`answer.failed code=timeout`）、会话历史/追问上下文注入、任务表自动清理、首 Token/取消延迟指标、旧答案覆盖计数恒 0；已修复协议 payload |
-| Review 门禁（DeepSeek 结构化 Review + 降级） | TESTED（Mock）；真实 Review 非流式 PASS | `answering/review.py`、`detection/llm.py` | `test_review_service.py`、`test_detection_review_answer.py` | V2 已补：confirmed/uncertain 且题型不同时回填 `question_type`，原始问题文本保留 |
+| 流式回答任务（generation/取消/抢占） | TESTED | `answering/answer_runtime.py`、`models.py`、`publisher.py` | `test_answer_runtime.py`、`test_publisher.py`、`test_answer_engine_v2.py`、`test_fast_response_v211.py` | V2 已补：整体超时（`answer.failed code=timeout, retryable=true`）、会话历史/追问上下文注入、任务表自动清理、首 Token/取消延迟指标、旧答案覆盖计数恒 0；V2.1.1 默认 `review_mode="background"`、极速首段（`fast_mode` + 精简 Prompt）；V2.1.2 `confirm_provisional` 支持 RUNNING/COMPLETED 草稿、`revoke_provisional` 撤销已完成草稿并发送 `answer.cancelled{draft:true}`、`cancel(draft_outcome=...)` 标记替换/撤销、历史撤销条目清空正文并 `revoked=true` |
+| Review 门禁（DeepSeek 结构化 Review + 降级） | TESTED（Mock）；真实 Review 非流式 PASS | `answering/review.py`、`detection/llm.py` | `test_review_service.py`、`test_detection_review_answer.py`、`test_fast_response_v211.py` | V2 已补：confirmed/uncertain 且题型不同时回填 `question_type`，原始问题文本保留；V2.1.1 起正常技术问题不等待同步 LLM Review，低置信度后台复核不阻塞首段，已有输出后被拒绝时提升 `reviewing` 风险（不得标 safe） |
 | RAG 自动检索注入（项目证据/通用知识分离） | TESTED | `rag/context.py`、`answering/rag.py`、`knowledge/*` | `test_rag.py`、`test_rag_runtime.py`、`test_answer_engine_v2.py` | V2 已补 Hybrid 检索（FTS5 + LIKE 召回 + 词覆盖/短语/BM25 重排）、去重、`score`/`confidence`、低相关过滤、`[简历]/[代码推断]` 来源前缀；**向量语义检索未做（本地无 embedding 服务）** |
 | 个人知识模型（简历/项目/GitHub 证据 + 溯源 + 真实性约束） | TESTED | `knowledge/profile.py`、`resume/*`、`github/*` | `test_answer_engine_v2.py`、`test_answer_v2_eval.py` | 四层来源：RESUME / USER_CONFIRMED（手动编辑或 `/confirm`）/ CODE_INFERRED / TECHNICAL；迁移 v7 增加 `resume_projects.user_confirmed`；Prompt 强制真实性约束与不可信资料声明；GitHub 分析仍仅静态符号（未接 API） |
 | 回答风格与操作（简短/详细/风格切换/重新生成） | TESTED | `detection/answer.py`、`answering/answer_runtime.py`、`app.py` | `test_answer_engine_v2.py`、`test_answer_api_v2.py` | 6 种预设：natural/concise/detailed/technical/plain/star；`regenerate` 支持切换风格并抢占旧任务；取消/状态/历史 API 已提供 |
@@ -70,6 +71,8 @@
 | 用户数据导出与一键清空（数据治理） | TESTED | `app.py`（`GET /api/data/export`、`DELETE /api/data?confirm=true`） | `test_data_governance.py` | 导出简历/知识库/仓库/转写历史/个人资料，不含任何密钥；清空需显式确认且清理上传文件；保留 `settings` 与 schema 元数据。桌面 UI 入口未做；自动清理策略未做 |
 | 端到端 Mock 集成（ASR final → 回答事件） | TESTED | `app.py`、`answering/*`、`knowledge/*` | `test_e2e_mock_pipeline.py` | 覆盖 ASR final → 转写落库 → 问题识别 → Review → 个人资料/RAG Prompt 注入 → Mock DeepSeek SSE → 协议事件 → 订阅端终态；真实 ASR/LLM BLOCKED |
 | 性能基线与竞态（首 Token / 取消 / 抢占 / 回收） | TESTED（本地 FakeProvider） | `answering/answer_runtime.py`、`tests/test_performance_baseline.py` | `test_performance_baseline.py` | 本地基线：首 Token P50 15.0 ms / P95 16.0 ms、取消 P95 0.2 ms、旧答案覆盖 0 次、cleanup 回收生效；真实 LLM/ASR/Electron 延迟 BLOCKED（见 `docs/PERFORMANCE.md`） |
+| Partial 提前草稿回答与生命周期（V2.1.1 + V2.1.2） | TESTED（Mock/FakeProvider）；真实 ASR 收益 BLOCKED | `answering/provisional.py`、`answering/answer_runtime.py`、`app.py` | `test_fast_response_v211.py`（V2.1.2 新增生命周期/并发/重试/确认/替换/撤销/场景 A–E） | V2.1.1 默认关闭（`RTC_PARTIAL_ANSWER`）；V2.1.2 每 Segment 生命周期状态 `not_started/running/completed/confirmed/replaced/cancelled/failed` + `started_once/attempt_count/max_retries/last_error/created_at/updated_at` + 每 Segment `asyncio.Lock` 并发保护；同 Segment 默认仅一次请求（20 条 Partial/并发 Partial 只产生 1 次调用），失败仅可重试错误且未超 `max_retries` 才受控重试；Final 一致复用（含已完成草稿）、实质差异撤销并重新生成、Final 否定撤销（含已完成草稿并发送 `answer.cancelled{draft:true}`）、Final 后迟到 Partial 不再建草稿；Session reset 清理状态/请求 |
+| 端到端延迟追踪 T0–T7 与 provisional 指标（V2.1.2） | TESTED（Mock/FakeProvider）；真实延迟 BLOCKED | `evaluation/latency_trace.py`、`asr/vad.py`、`asr/manager.py`、`app.py`、`Overlay.vue`、`answer-latency.ts` | `test_fast_response_v211.py`、`answer-latency.test.ts`、`overlay-state.test.ts` | T0 优先 VAD 最后有效语音帧（缺失标 `estimated`）；T6 仅首个可读 `answer.delta`（`answer.started`/空 delta 不算）；T7 经 `nextTick`+`requestAnimationFrame` 且 DOM 可见后记录；同 request 仅一次 T5/T6/T7；样本 `draftState`（`draft_created/draft_confirmed/draft_replaced/draft_cancelled/normal_answer`）；指标含 provisional 创建/确认/替换/撤销/失败计数与比率（分母 `provisionalCreated`）、草稿首段显示 P50/P90/P95、Final 确认/替换耗时、`duplicateModelRequests`、`oldAnswerOverwrites`，按 Provider 分组且标注 environment/timebase；完整口径见 `docs/PERFORMANCE.md` 第 6 节 |
 | 问题状态机与回答流程联动 | TESTED | `answering/answer_runtime.py` | `test_answer_runtime.py`、`test_performance_baseline.py` | 回答开始推进 `confirmed→answering`、完成 `answered`、取消 `cancelled`、失败/超时 `failed`、Review 拒绝 `ignored`；已被检测层标 `superseded` 的问题不强行改写 |
 | 无活跃会话时的答案事件 sessionId | TESTED | `app.py` | `test_e2e_mock_pipeline.py`、`test_answer_runtime_app.py` | **已修复**：回退会话 id 由 `standalone` 改为符合协议模式 `^sess_[A-Za-z0-9_-]{8,64}$` 的 `sess_standalone`，避免无会话时答案事件协议校验失败 |
 
@@ -86,11 +89,11 @@
 | 功能 | 状态 | 实现位置 | 测试 | 备注 |
 |---|---|---|---|---|
 | Electron 主进程 / CSP / 自定义协议 / IPC 白名单 | TESTED | `src/main/main.ts`、`src/preload/preload.ts` | `tests/runtime-file.spec.ts`、`core-state.spec.ts` | — |
-| Core 连接 / 心跳 / 状态归约 | TESTED | `src/main/core-connection.ts`、`core-state.ts` | `core-state.spec.ts` | 无自动重连退避 |
-| 答案事件 store（纯状态机） | TESTED | `src/renderer/services/answer-store.ts` | `answer-store.test.ts` | 未接入主进程 WS 订阅（PR #48 待合并） |
+| Core 连接 / 心跳 / 状态归约 | TESTED（逻辑）；实机断网/重启 BLOCKED | `src/main/core-connection.ts`、`core-state.ts`、`status-poller.ts` | `core-state.spec.ts`、`status-poller.test.ts` | V2.1 已补轮询防重入与指数退避（1s→2s→4s→8s→15s 封顶，成功后恢复） |
+| 答案事件 store / OverlayState（纯状态机） | TESTED（逻辑）；Electron 实机 BLOCKED | `src/renderer/services/answer-store.ts`、`overlay-state.ts`、`answer-latency.ts`、`Overlay.vue` | `answer-store.test.ts`、`overlay-state.test.ts`、`answer-latency.test.ts` | 已接入主进程事件转发与悬浮窗（PR #48/#53）；V2.1.2 已完成草稿保持 `draft`、Final 确认清除、撤销草稿 `revoked=true` 且清空正文、旧 generation 撤销只作用于对应 requestId 不误伤新问题；T6/T7 独立追踪模块（同 request 仅一次、隐藏不报、取消/失败/卸载清理、容量安全回收） |
 | 简历管理页面 | TESTED（最小 UI） | `src/renderer/App.vue` | 无组件测试 | 上传/激活/删除/编辑项目 |
 | GitHub / 代码分析 / 知识库 / 设置页面 | NOT_STARTED | 占位 | — | — |
-| 桌面悬浮窗（四区布局、置顶、透明度、字号、内容保护、回答操作/历史/风格） | TESTED（逻辑，已合并 PR #53）；Electron 实机 BLOCKED | `src/renderer/Overlay.vue`、`overlay-state.ts`、`src/main/overlay-settings.ts`、`src/main/main.ts` | `overlay-state.test.ts`、`overlay-settings.test.ts`（PR #53） | 无边框置顶 `showInactive` 不抢焦点；操作：采集/重新生成/简短/详细/取消/风格/历史；设置持久化到 `userData/overlay-settings.json` |
+| 桌面悬浮窗（四区布局、置顶、透明度、字号、内容保护、回答操作/历史/风格、草稿状态、T6/T7） | TESTED（逻辑）；Electron 实机 BLOCKED | `src/renderer/Overlay.vue`、`overlay-state.ts`、`answer-latency.ts`、`src/main/overlay-settings.ts`、`src/main/main.ts` | `overlay-state.test.ts`、`overlay-settings.test.ts`、`answer-latency.test.ts` | 无边框置顶 `showInactive` 不抢焦点；操作：采集/重新生成/简短/详细/取消/风格/历史；设置持久化到 `userData/overlay-settings.json`；V2.1.1 首段流式展示与草稿提示；V2.1.2 区分正式答案/草稿（识别中·待确认）/已撤销（不显示为有效答案），T6 仅首个可读 delta、T7 在 Vue 更新+渲染帧+DOM 可见后上报 |
 | 全局快捷键（显隐/暂停/风格/重新生成/取消/简短/详细，可自定义） | TESTED（逻辑，已合并 PR #53）；实机冲突 BLOCKED | `src/main/shortcut-registry.ts`、`src/shared/overlay.ts` | `shortcut-registry.test.ts`、`overlay-settings.test.ts`（PR #53） | 默认 `Ctrl+Alt+O/P/X/R/S/[/]`；冲突记录并在界面提示；主窗口「设置」页可编辑保存 |
 | 屏幕共享窗口保护 | IMPLEMENTED（`setContentProtection` 开关，已合并 PR #53）；兼容性 BLOCKED | `src/main/main.ts`、`src/renderer/App.vue` | 无自动化（依赖 Electron/OS） | Windows 使用 `SetWindowDisplayAffinity`，不同会议软件兼容性需实机逐个记录；不得宣称全部有效 |
 | API Key 安全存储（safeStorage/DPAPI） | NOT_STARTED | — | — | 当前仅 Core 从环境变量读取 `DEEPSEEK_API_KEY`；设置页密钥管理未做 |
@@ -100,7 +103,7 @@
 | 功能 | 状态 | 备注 |
 |---|---|---|
 | GitHub Actions 四作业 CI（python / dotnet / node / windows-e2e） | TESTED | `.github/workflows/ci.yml`；协议生成一致性检查 `git diff --exit-code` |
-| PR 合并记录 | 已合并 | #48（桌面答案事件+采集生命周期+Mock E2E）、#49（审计/状态文档/协议修复）、#50（回答引擎 V2）、#51（ASR 优化）、#52（GitHub 分析+知识库）、#54（性能基线/数据治理/端到端集成/验收清单）、#53（桌面悬浮窗）已按顺序合并到 `main`；合并后修复 `app.py` 中 `cancel_answer` 函数重名（旧 `/api/answers/cancel` 处理函数改名 `cancel_answer_legacy`，保留双接口兼容）。#36 `feature/ri-6b-github-api` 已关闭（基于旧 main 已过期，能力由 #52 覆盖；分支保留） |
+| PR 合并记录 | 已合并 | #48（桌面答案事件+采集生命周期+Mock E2E）、#49（审计/状态文档/协议修复）、#50（回答引擎 V2）、#51（ASR 优化）、#52（GitHub 分析+知识库）、#54（性能基线/数据治理/端到端集成/验收清单）、#53（桌面悬浮窗）已按顺序合并到 `main`；合并后修复 `app.py` 中 `cancel_answer` 函数重名（旧 `/api/answers/cancel` 处理函数改名 `cancel_answer_legacy`，保留双接口兼容）。V2.1 PR #55–#62 已按顺序审查合并到 `main`（merge commit 保留历史，无强推）；V2.1.1 PR #63 已合并到 `main`（main 基线 `73c0c3a`）；**V2.1.2 PR 待审查，未合并**。#36 `feature/ri-6b-github-api` 已关闭（基于旧 main 已过期，能力由 #52 覆盖；分支保留） |
 
 ## 4. 真实环境验证情况（本次升级）
 
@@ -116,6 +119,8 @@
 | 30 分钟真实采集 / 设备热插拔 / Core 重启 / 断网恢复 | BLOCKED | 需要 Windows 实机音频设备与人工操作；自动化脚本保留 |
 | 屏幕共享隐藏 / 内容保护兼容性（腾讯会议、微信 PC 等） | BLOCKED | 需要安装对应会议软件并实机验证 |
 | 桌面 Electron 实机启动 / 安装包 | BLOCKED | 未在本次环境执行打包与 GUI 实机操作 |
+| 真实面试端到端延迟（T0–T7，真实 DeepSeek + 真实 ASR + Electron 实机） | BLOCKED | V2.1.2 计时口径与 Mock 测试已完成；真实延迟需配置 Key 与实机采集后回填 `docs/PERFORMANCE.md` |
+| 真实环境草稿撤销 UI 与 T7 可见性 | BLOCKED | 纯逻辑测试通过；需 Electron 实机确认窗口隐藏/最小化/多显示器场景 |
 
 ## 5. 已知未完成事项（V2.0 待办）
 
@@ -129,10 +134,11 @@
 8. 真实环境验收清单（`docs/ACCEPTANCE_V2.md` 17 项）执行：需 Key 与 Windows 实机条件，当前 BLOCKED。
 9. 桌面主窗口 GitHub / 代码分析 / 知识库页面仍为占位；Electron 打包发布（P10）未开始。
 
-## 6. V2.1 专项状态（2026-12-26，堆叠 PR 未合并）
+## 6. V2.1 / V2.1.1 专项状态（已合并到 main）
 
-> 以下为 V2.1 分支（PR8 含全部前序堆叠提交）的验证结果；V2.0 main 基线仍见第 2 节。
-> V2.1 基线：Python **659 passed / 3 skipped**，ruff All checks passed；桌面 **51 passed**（9 文件），typecheck/build 通过；协议 35 passed（未改动协议生成产物）；C# 91 passed（基线，未改动 C#）。
+> V2.1 PR #55–#62 已按 PR1→PR8 顺序审查并合并到 `main`；V2.1.1（1 秒极速响应专项）PR #63 已合并到 `main`（基线 `73c0c3a`）。
+> V2.1.2 合并后质量治理在分支 `fix/v2.1.2-provisional-lifecycle-latency` 待审查（未合并），验证结果见第 6.4 节。
+> 当前分支基线：Python **720 passed / 3 skipped**，ruff All checks passed；桌面 **68 passed**（10 文件），typecheck/build 通过；协议 35 passed（V2.1.2 增加可选 `draft` 字段并重新生成）；C# 91 passed（未改动 C#）。
 
 ### 6.1 V2.1 功能状态
 
@@ -142,7 +148,7 @@
 | AnswerRuntime 有界统计/会话回收/句柄回收/去重 | TESTED | `answering/answer_runtime.py` | `test_runtime_governance.py`、`test_realtime_v21.py`、`test_stress_v21.py` | 修复 `_handles` 残留与 cleanup 误删映射 |
 | 证据等级门禁 A/B/C/D/NONE + 流式风险状态 + 结构化质量评分 | TESTED（真实 LLM BLOCKED） | `answering/truthfulness.py`、`quality.py`、`answer_runtime.py`、`detection/answer.py`、协议 `AnswerRisk` | `test_truthfulness_v2.py`、`evaluation/dataset/truthfulness_v2.jsonl`、`overlay-state.test.ts` | 流式 started 固定 `reviewing`；`technicalRisk=0` 附 `technical_not_checked` 警告；确定性启发式不等价语义核查 |
 | ASR 术语表/数字规范化/final 去重/partial 稳定性/Provider 对比框架 | TESTED（真实 Provider/真人语料 BLOCKED） | `asr/glossary.py`、`asr/numbers.py`、`asr/manager.py`、`evaluation/metrics.py` | `test_asr_v21.py` | 数字规范化保留原文与修订原因；版本号/惯用语保护 |
-| 实时链路延迟分解/过期片段/自适应 VAD/partial 预览/重复问题去重 | TESTED（真实音频 BLOCKED） | `asr/vad.py`、`asr/manager.py`、`detection/engine.py`、`answering/answer_runtime.py` | `test_realtime_v21.py` | 自适应 VAD 默认关闭；持续流式 Provider 未接入 |
+| 实时链路延迟分解/过期片段/自适应 VAD/partial 预览/重复问题去重 | TESTED（真实音频 BLOCKED） | `asr/vad.py`、`asr/manager.py`、`detection/engine.py`、`answering/answer_runtime.py` | `test_realtime_v21.py`、`test_fast_response_v211.py` | V2.1 初始默认关闭；V2.1.1 起 `AudioHub` 默认 `RTC_VAD_END_SILENCE_MS=300`、`RTC_VAD_ADAPTIVE_END_SILENCE` 默认开启（可环境变量覆盖）；持续流式 Provider 未接入；真实语音最佳参数 BLOCKED |
 | 桌面轮询防重入/退避/多显示器窗口恢复/快捷键生命周期 | TESTED（Electron/多屏/共享实机 BLOCKED） | `status-poller.ts`、`window-bounds.ts`、`Overlay.vue`、`App.vue`、`main.ts` | `status-poller.test.ts`、`window-bounds.test.ts` | 复用既有 `CoreConnection` 重连状态机 |
 | 长时间运行压力测试与资源采样 | TESTED（模拟 Provider 30 分钟 passed）；实机 BLOCKED | `copilot_core/stress.py`、`scripts/stress_runtime.py` | `test_stress_v21.py`、`docs/reports/stress-30m.json` | 30 分钟：3600 问题/10000 状态更新，RSS 55.5→49.2 MB（峰值 55.9），任务/会话/统计有界，无残留句柄；不代表真实 Electron/C#/Provider |
 | RAG 评测集/指标与 Hybrid 检索优化 | TESTED（真实用户语料 BLOCKED） | `evaluation/rag.py`、`knowledge/text.py`、`knowledge/store.py`、`rag/context.py` | `test_rag_v21.py`、`evaluation/reports/rag-v2.json` | Recall@6 0.95 / MRR 1.0 / 错误证据率 0.3043 / 无证据识别率 1.0 |
@@ -151,10 +157,26 @@
 | API Key 安全存储（safeStorage/DPAPI） | NOT_STARTED / BLOCKED | — | — | 当前仅环境变量读取、不落盘、不入日志；实机凭据存储未做 |
 | 真实 Windows 验收（V2.1 追加项 18–27） | BLOCKED | `docs/ACCEPTANCE_V2.md` | — | 真实 Key、真人语料、Electron 实机、多显示器/DPI、屏幕共享、设备热插拔、30/60/120 分钟真实采集 |
 
-### 6.2 V2.1 分阶段 PR（均未合并，等待用户授权）
+### 6.2 V2.1 / V2.1.1 PR 状态
 
-PR1 缺陷复核与内存治理 → PR2 AI 回答真实性 → PR3 ASR 精度 → PR4 实时链路 → PR5 Electron 稳定性 → PR6 长时运行压力测试 → PR7 RAG 评测 → PR8 数据安全/文档/验收。每个 PR 正文含目标、修改文件、核心实现、测试结果、未完成/BLOCKED、风险说明；**未经授权未合并任何 PR，未强推 main**。
+- V2.1 分阶段 PR #55–#62（PR1 缺陷复核与内存治理 → PR2 AI 回答真实性 → PR3 ASR 精度 → PR4 实时链路 → PR5 Electron 稳定性 → PR6 长时运行压力测试 → PR7 RAG 评测 → PR8 数据安全/文档/验收）已按顺序审查合并到 `main`（merge commit 保留历史，无强推）。
+- V2.1.1 PR #63（取消 Review 前置等待、极速首段、Partial 提前草稿默认关闭、VAD 可配置、RAG 提速、悬浮窗首段、T0–T7 埋点）已合并到 `main`；合并后验证：pytest 703 passed/3 skipped、ruff 通过、桌面 53 passed、协议 35 passed、C# 91 passed、CI 四项检查通过。
+- V2.1.2 分支 `fix/v2.1.2-provisional-lifecycle-latency` 的 PR 待审查，**未合并**；不发布安装包。
 
 ### 6.3 V2.1 文档统一说明
-- `README.md`、`IMPLEMENTATION_PLAN.md`、`TEST_PLAN.md`、`SECURITY.md`、`docs/PROJECT_STATUS.md`、`docs/AUDIT_V2.md`、`docs/PERFORMANCE.md`、`docs/ACCEPTANCE_V2.md` 已同步 V2.1；修正 `SECURITY.md` 中“API Key 由 safeStorage 持有”的不实描述（实际为环境变量，safeStorage NOT_STARTED）。
+- `README.md`、`IMPLEMENTATION_PLAN.md`、`TEST_PLAN.md`、`SECURITY.md`、`docs/PROJECT_STATUS.md`、`docs/AUDIT_V2.md`、`docs/PERFORMANCE.md`、`docs/ACCEPTANCE_V2.md` 已同步 V2.1/V2.1.1/V2.1.2；修正 `SECURITY.md` 中“API Key 由 safeStorage 持有”的不实描述（实际为环境变量，safeStorage NOT_STARTED）。
 - 所有测试数、状态与源码路径对应；模拟 Provider/合成语音结果均明确标注，不写作真实环境验证。
+
+### 6.4 V2.1.2 合并后质量治理（分支待审查，未合并）
+
+| 修复项 | 状态 | 修改文件 | 测试证据 | 说明 |
+|---|---|---|---|---|
+| 同 Segment Provisional 重复模型请求 | TESTED（Mock/FakeProvider） | `answering/provisional.py`、`answering/answer_runtime.py` | `test_fast_response_v211.py`：20 条相同 Partial 仅 1 次请求、完成后继续 Partial 不再请求、并发 Partial 仅 1 请求、不同 Segment 独立 | 生命周期状态 `not_started/running/completed/confirmed/replaced/cancelled/failed`；`started_once/attempt_count/max_retries/last_error/created_at/updated_at`；每 Segment `asyncio.Lock`；Runtime 侧 provisional 同会话同 Segment 幂等；失败仅在可重试错误且未超 `max_retries` 时重试；Session reset 清空状态/请求 |
+| Final 确认/替换/撤销（含已完成草稿） | TESTED（Mock）；Electron 实机 BLOCKED | `provisional.py`、`answer_runtime.py`、`app.py`、协议 `events.v1.json` + 生成产物、`overlay-state.ts`、`Overlay.vue` | `test_fast_response_v211.py`（completed 草稿撤销/确认/替换、Final 先到、迟到 Partial）、`overlay-state.test.ts`（撤销/旧 generation 隔离） | `confirm_provisional` 支持 RUNNING/COMPLETED；`revoke_provisional` 撤销已完成草稿并发送 `answer.cancelled{draft:true}`（reason `review_rejected`/`superseded`）；历史清空正文并 `revoked=true`；Overlay 对草稿撤销显示“已撤销”且不显示为有效答案；旧撤销事件按 requestId 隔离不误伤新问题 |
+| provisional 延迟统计与指标 | TESTED（Mock/FakeProvider） | `evaluation/latency_trace.py`、`app.py` | `test_fast_response_v211.py`（确认/替换/撤销/失败/重复请求/T6-T7 幂等） | 样本 `draftState`：`draft_created/draft_confirmed/draft_replaced/draft_cancelled/normal_answer`；指标：provisional 创建/确认/替换/撤销/失败计数与比率（分母 `provisionalCreated`）、草稿首段显示 P50/P90/P95、Final 确认/替换耗时、重复模型请求计数；已确认草稿进入正式首段显示统计，未确认/被替换/被撤销不混入正式成功率；按 Provider 分组并标注 `environment`/`timebase`；规范见 `docs/PERFORMANCE.md` 第 6 节 |
+| T6 首个有效 delta / T7 实际可见显示 | TESTED（纯逻辑 + 类型检查）；Electron 实机 BLOCKED | `Overlay.vue`、`answer-latency.ts`（新增）、`overlay-state.ts` | `answer-latency.test.ts`（10 用例）、`overlay-state.test.ts` | T6 仅在首个非空（非纯空白）`answer.delta` 回调中记录，`answer.started`/空 delta 不记录；T7 在 `sync()` → Vue `nextTick()` → `requestAnimationFrame()` → 确认 `.answer-text` 内容匹配、窗口可见、尺寸/样式可见后记录；隐藏/取消/失败/卸载不上报；同 request 仅一次；Map 容量安全回收 |
+| T0 真实最后有效语音帧 | TESTED（Mock/单元）；真实音频 BLOCKED | `evaluation/latency_trace.py`、`asr/vad.py`、`asr/manager.py` | `test_fast_response_v211.py`（VAD 时间戳、AsrManager 真实 T0、缺失标记 `estimated`） | `SpeechSegment` 增加 `last_speech_end_ts_ns`/`vad_end_ts_ns`；`_resolve_last_speech_monotonic` 仅在同一采集时间轴上做差再回推 monotonic T1；缺失时回退估算并标记 `t0Source="estimated"`；不改变 VAD 切分行为 |
+| 文档状态统一 | TESTED | `README.md`、`docs/PROJECT_STATUS.md`、`docs/PERFORMANCE.md`、`docs/ACCEPTANCE_V2.md`、`docs/DELIVERY_V2_1.md` | 文档审查 | 清理 PR #48/V2.1 未合并/悬浮窗未接等过期描述；统一 `IMPLEMENTED/TESTED/VERIFIED/BLOCKED`；真实 DeepSeek/ASR/真人语音/Electron 实机均保持 BLOCKED |
+| 自动化回归场景 A–E | TESTED（Mock/FakeProvider） | `test_fast_response_v211.py` | A 正常复用、B 否定撤销、C 实质变化替换、D 连续追问隔离、E 1000 Segment 有界 | 1000 Segment 后 controller states ≤16、closed ≤64、tracker samples ≤50、runtime trackedTasks/handles 有界、重复请求 0、旧答案覆盖 0 |
+| Windows E2E 复测（V2.1.2） | TESTED（本机 Windows） | `scripts/e2e-smoke.ps1`、`scripts/e2e-control.ps1` | `e2e-smoke.ps1 -Seconds 3` PASS；`e2e-control.ps1` PASS（282 帧、peak -10.5 dBFS、idle、无残留） | `e2e-audio.ps1` 60s 本轮未重跑（历史基线 PASS）；真实面试音频采集仍 BLOCKED |
+| 真实环境验收（真实 DeepSeek / ASR / 真人语音 / Electron 实机延迟与撤销 UI） | BLOCKED | — | — | 本机未配置真实 Key，未在 Electron 实机执行；不得将 Mock 数据写作真实面试成绩 |

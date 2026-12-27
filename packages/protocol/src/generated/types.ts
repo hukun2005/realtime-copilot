@@ -401,6 +401,10 @@ export interface AnswerCompletedPayload {
   usage: AnswerUsage | null
   risk?: AnswerRisk
   riskReasons?: AnswerRiskReasons
+  /**
+   * V2.1.2：已完成但仍未经过 ASR Final 确认的临时草稿；Final 确认后通过 answer.delta{draft:false} 清除。
+   */
+  draft?: boolean
 }
 export interface AnswerUsage {
   promptTokens: number | null
@@ -420,6 +424,10 @@ export interface AnswerCancelledEvent {
 }
 export interface AnswerCancelledPayload {
   reason: 'user_cancelled' | 'superseded' | 'session_stopped' | 'shutdown' | 'timeout' | 'review_rejected'
+  /**
+   * V2.1.2：被取消/撤销的是临时草稿（即使已完成）；客户端必须将其标记为已撤销且不得继续作为有效答案显示。
+   */
+  draft?: boolean
 }
 export interface AnswerFailedEvent {
   v: 1

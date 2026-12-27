@@ -1,12 +1,13 @@
 # RealTime Copilot V2.1 最终交付报告
 
-> 日期：2026-12-26　仓库：https://github.com/hukun2005/realtime-copilot
+> 日期：2026-12-26（V2.1）；2026-12-27 更新合并状态与 V2.1.2 治理摘要　仓库：https://github.com/hukun2005/realtime-copilot
 > 原则：不是让系统看起来功能更多，而是让已有能力真正可靠、准确、稳定，并能够经受真实面试场景的检验。
+> 合并状态：V2.1 PR #55–#62 已按 PR1→PR8 顺序审查合并到 `main`；V2.1.1 PR #63 已合并（`main` 基线 `73c0c3a`）；**V2.1.2 在分支 `fix/v2.1.2-provisional-lifecycle-latency` 创建 PR 待审查，未合并**。
 
 ## 1. 最新仓库提交
 
-- `main`（V2.0 基线）：`e27d00b`（V2.0 全部能力已合并）。
-- V2.1 分阶段堆叠分支（**均未合并，等待授权**）：
+- `main`（V2.0 → V2.1 → V2.1.1 合并后）：`73c0c3a`（V2.1.1 PR #63 已合并）。
+- V2.1 分阶段 PR（**已全部合并到 main**，merge commit 保留历史，无强推）：
   - `feature/v2.1-phase1-defects`（PR #55）
   - `feature/v2.1-phase2-truthfulness`（PR #56）
   - `feature/v2.1-phase3-asr`（PR #57）
@@ -15,6 +16,8 @@
   - `feature/v2.1-phase6-stress`（PR #60）
   - `feature/v2.1-phase7-rag`（PR #61）
   - `feature/v2.1-phase8-security-docs`（PR #62，含 V2.1 全部提交与本报告）
+- V2.1.1（1 秒极速响应专项）：PR #63 已合并到 `main`。
+- V2.1.2（合并后质量治理）：分支 `fix/v2.1.2-provisional-lifecycle-latency`，PR 待审查（**未合并、未发布安装包**）。
 
 ## 2. 审计范围
 
@@ -78,8 +81,8 @@
 
 ## 8. 桌面端测试结果
 
-- `pnpm -C apps/desktop test` → **51 passed**（9 文件）；`pnpm -C apps/desktop typecheck` → 通过；`pnpm -C apps/desktop build` → 通过。
-- 覆盖：轮询防重入/指数退避封顶/成功后恢复/stop 清理/`pollNow` 防重入；多显示器/分辨率缩小/负坐标/存储读写越界恢复；悬浮窗 100/1000/10000 问题 Map 清理、当前项保护、generations 清理、reset、risk 徽标展示。
+- V2.1 合并时：`pnpm -C apps/desktop test` → **51 passed**（9 文件）；V2.1.2 分支当前：**68 passed**（10 文件，新增 `answer-latency.test.ts` 10 用例与 `overlay-state.test.ts` 草稿撤销 5 用例）；`pnpm -C apps/desktop typecheck` → 通过；`pnpm -C apps/desktop build` → 通过。
+- 覆盖：轮询防重入/指数退避封顶/成功后恢复/stop 清理/`pollNow` 防重入；多显示器/分辨率缩小/负坐标/存储读写越界恢复；悬浮窗 100/1000/10000 问题 Map 清理、当前项保护、generations 清理、reset、risk 徽标展示；V2.1.2 已完成草稿确认/撤销、旧 generation 撤销隔离、T6 首个可读 delta、T7 渲染帧后可见检查、隐藏不报、取消/失败/卸载清理、容量回收。
 - 实机项（多显示器/DPI、屏幕共享兼容性、快捷键冲突、Core/Sidecar 重启、设备拔插）：**BLOCKED**。
 
 ## 9. 长时间运行测试结果
@@ -125,23 +128,25 @@
 - 日志脱敏：`JsonFormatter` 对敏感键替换 `[redacted]`，V2.1 测试通过。
 - 屏幕共享保护：现状为 `setContentProtection`，真实会议软件兼容性 **BLOCKED**，不宣称绝对隐藏。
 
-## 13. 所有 PR 链接（均未合并）
+## 13. 所有 PR 链接
 
-| 阶段 | PR | 内容 |
-|---|---|---|
-| PR1 | https://github.com/hukun2005/realtime-copilot/pull/55 | 源码缺陷复核与内存治理 |
-| PR2 | https://github.com/hukun2005/realtime-copilot/pull/56 | AI 回答真实性与质量防护 |
-| PR3 | https://github.com/hukun2005/realtime-copilot/pull/57 | ASR 术语/数字/Partial-Final 稳定性 |
-| PR4 | https://github.com/hukun2005/realtime-copilot/pull/58 | 实时音频链路与问题触发优化 |
-| PR5 | https://github.com/hukun2005/realtime-copilot/pull/59 | Electron 状态/轮询/多显示器/快捷键 |
-| PR6 | https://github.com/hukun2005/realtime-copilot/pull/60 | 长时间运行压力测试与资源治理 |
-| PR7 | https://github.com/hukun2005/realtime-copilot/pull/61 | RAG 评测与检索优化 |
-| PR8 | https://github.com/hukun2005/realtime-copilot/pull/62 | 数据安全、文档统一与最终验收 |
+| 阶段 | PR | 内容 | 状态 |
+|---|---|---|---|
+| PR1 | https://github.com/hukun2005/realtime-copilot/pull/55 | 源码缺陷复核与内存治理 | 已合并 |
+| PR2 | https://github.com/hukun2005/realtime-copilot/pull/56 | AI 回答真实性与质量防护 | 已合并 |
+| PR3 | https://github.com/hukun2005/realtime-copilot/pull/57 | ASR 术语/数字/Partial-Final 稳定性 | 已合并 |
+| PR4 | https://github.com/hukun2005/realtime-copilot/pull/58 | 实时音频链路与问题触发优化 | 已合并 |
+| PR5 | https://github.com/hukun2005/realtime-copilot/pull/59 | Electron 状态/轮询/多显示器/快捷键 | 已合并 |
+| PR6 | https://github.com/hukun2005/realtime-copilot/pull/60 | 长时间运行压力测试与资源治理 | 已合并 |
+| PR7 | https://github.com/hukun2005/realtime-copilot/pull/61 | RAG 评测与检索优化 | 已合并 |
+| PR8 | https://github.com/hukun2005/realtime-copilot/pull/62 | 数据安全、文档统一与最终验收 | 已合并 |
+| V2.1.1 | https://github.com/hukun2005/realtime-copilot/pull/63 | 1 秒极速响应专项（后台 Review/极速首段/Partial 草稿默认关闭/VAD/RAG/悬浮窗/T0–T7 埋点） | 已合并 |
+| V2.1.2 | 待创建（分支 `fix/v2.1.2-provisional-lifecycle-latency`） | 合并后质量治理：Provisional 生命周期、Final 撤销、provisional 指标、T6/T7、T0、文档统一 | 待审查，未合并 |
 
 ## 14. CI 状态
 
-- PR #55–#62 四个检查项（Python core+protocol、.NET audio-capture、Node protocol+desktop、Windows end-to-end）均通过（含修复 CI 偶发失败与压测脚本修复后的重跑；最终以 GitHub PR 页面为准）。
-- 本地基线：`uv run pytest -q` → **659 passed, 3 skipped**；`ruff check .` → All checks passed；桌面 **51 passed**、typecheck/build 通过；协议 35 passed（未改协议生成产物）；C# 91 passed（基线，V2.1 未改 C#）。
+- PR #55–#62 四个检查项（Python core+protocol、.NET audio-capture、Node protocol+desktop、Windows end-to-end）均通过；V2.1.1 PR #63 合并后 `main` 全量验证通过（pytest 703 passed/3 skipped、ruff 通过、桌面 53 passed、协议 35 passed、C# 91 passed、CI 四项通过）。
+- V2.1.2 分支本地验证：`pytest -q` → **720 passed, 3 skipped**；`ruff check .` → All checks passed；桌面 **68 passed**、typecheck/build 通过；协议 build/test 35 passed；C# 91 passed；GitHub CI 结果以 PR 页面为准（见 V2.1.2 交付摘要）。
 - 未跳过失败测试、未删除有效断言、未用 Mock 冒充真实环境；模拟 Provider/合成语音结果均明确标注。
 
 ## 15. 真实 Windows 验收状态
@@ -171,8 +176,32 @@
 
 ## 18. 后续建议
 
-1. 授权后按 PR1→PR8 顺序审查合并（禁止未授权自动合并/强推 main）。
-2. 在真实 Windows 环境按 `docs/ACCEPTANCE_V2.md` 18–27 逐项验收并回填证据（真实 Key、真人语料、多显示器/DPI、会议软件屏幕共享、设备拔插、长时采集）。
+1. V2.1 PR #55–#62 与 V2.1.1 PR #63 已审查合并；V2.1.2 PR 需审查后由用户授权合并（禁止未授权自动合并/强推 main）。
+2. 在真实 Windows 环境按 `docs/ACCEPTANCE_V2.md` 18–32 逐项验收并回填证据（真实 Key、真人语料、多显示器/DPI、会议软件屏幕共享、设备拔插、长时采集、V2.1.2 草稿撤销/T6/T7/T0）。
 3. 优先实现并实机验证 Electron `safeStorage`/DPAPI 密钥存储，确认无任何环节明文落盘。
-4. 用真实 Key 跑真实性评测集与真实 ASR Provider 对比，回填 `docs/PERFORMANCE.md`；若真实语料证明检索不足再评估向量检索。
-5. 基于真实音频延迟分解结果再决定是否推进持续流式 ASR 与自适应 VAD 默认开启。
+4. 用真实 Key 跑真实性评测集与真实 ASR Provider 对比，回填 `docs/PERFORMANCE.md` 第 6 节（设置 `RTC_LATENCY_ENV=real-interview` 与 Mock 数据分离）；若真实语料证明检索不足再评估向量检索。
+5. 基于真实音频延迟分解结果再决定是否推进持续流式 ASR 与自适应 VAD 参数调优。
+
+## 19. V2.1.2 合并后质量治理交付摘要（分支待审查，未合并）
+
+### 19.1 本次修复与缺陷原因
+
+1. **同 Segment 重复模型请求**（`answering/provisional.py`）：原逻辑在已有 `request_id` 非 running 时直接清空 `request_id`，模型完成后后续 Partial 会重新创建请求；现引入生命周期状态 `not_started/running/completed/confirmed/replaced/cancelled/failed`、`started_once/attempt_count/max_retries/last_error/created_at/updated_at`、每 Segment `asyncio.Lock` 与 Runtime 侧 provisional 幂等；失败仅在可重试错误且未超过 `max_retries` 时受控重试；Session reset 清理状态与请求；状态回收优先淘汰终态且不丢运行中请求。
+2. **Final 确认/替换/撤销**（`provisional.py`、`answer_runtime.py`、协议、`overlay-state.ts`、`Overlay.vue`）：原 `on_final` 在草稿已完成且 `question is None` 时返回 `none`，已完成草稿残留显示；现 `confirm_provisional` 支持 RUNNING/COMPLETED 草稿复用，`revoke_provisional` 可撤销已完成草稿并发送 `answer.cancelled{draft:true}`，历史清空正文并标记 `revoked=true`；Overlay 将草稿撤销标记为“已撤销”且不显示为有效答案，旧 generation 撤销按 requestId 隔离不误伤新问题。
+3. **provisional 延迟统计**（`evaluation/latency_trace.py`）：原样本在 Final 确认后未更新生命周期、已确认草稿被永久排除；现增加 `draftState`（`draft_created/draft_confirmed/draft_replaced/draft_cancelled/normal_answer`）、确认/替换/撤销时间、provisional 计数与比率（分母 `provisionalCreated`）、草稿首段显示 P50/P90/P95、Final 确认/替换耗时、重复模型请求计数；已确认草稿计入正式首段显示，未确认/被替换/被撤销不混入正式成功率；按 Provider 分组并标注 `environment`/`timebase`。
+4. **T6/T7 计时**（`Overlay.vue`、新增 `answer-latency.ts`）：原 `answer.started` 即创建计时记录且 T7 仅用 rAF 后 `Date.now()`；现 T6 仅记录首个有效非空 `answer.delta`，T7 在状态同步 → Vue `nextTick` → `requestAnimationFrame` → 确认 `.answer-text` 内容匹配、窗口可见、尺寸/样式可见后记录；隐藏/取消/失败/卸载不上报；同 request 仅一次；Map 容量安全回收。
+5. **T0 真实最后有效语音帧**（`latency_trace.py`、`asr/vad.py`、`asr/manager.py`）：原 T0 用 `T1 - end_silence_ms` 估算；现 `SpeechSegment` 记录 `last_speech_end_ts_ns`/`vad_end_ts_ns`，T0 优先真实最后有效语音帧，缺失时回退估算并明确标记 `t0Source="estimated"`；不改变 VAD 切分行为。
+6. **文档同步**：更新 `README.md`、`docs/PROJECT_STATUS.md`、`docs/PERFORMANCE.md`（新增 T0–T7 测量规范与指标口径）、`docs/ACCEPTANCE_V2.md`（追加 28–32）、本报告；清理 PR #48/V2.1 未合并/悬浮窗未接等过期描述。
+
+### 19.2 兼容性
+
+- 协议仅新增可选字段 `draft`（`answer.started`/`answer.delta` 为 V2.1.1 已有；V2.1.2 新增于 `answer.completed`/`answer.cancelled`），旧客户端忽略未知字段；事件类型、既有字段与原因枚举未变。
+- 配置项新增 `ProvisionalConfig.max_retries`（默认 1）与 `RTC_LATENCY_ENV`（默认 `unspecified`）；现有用户配置与数据库结构未变。
+- 未重写 AnswerRuntime/ASR 架构/Provider，未引入新依赖。
+
+### 19.3 验收状态
+
+- **IMPLEMENTED / TESTED（Mock/FakeProvider/纯逻辑）**：上述 1–6 项及自动化场景 A–E（含 1000 Segment 有界）；Python 720 passed/3 skipped、ruff 通过、协议 35 passed、桌面 68 passed、typecheck/build 通过、C# 91 passed；Windows E2E：`e2e-smoke.ps1 -Seconds 3` PASS、`e2e-control.ps1` PASS（282 帧、无残留）；`e2e-audio.ps1` 60s 本轮未重跑（历史基线 PASS）。
+- **VERIFIED**：无新增真实环境 VERIFIED 项。
+- **BLOCKED**：真实 DeepSeek 流式、真实 ASR、真人语音、Electron 实机 T6/T7 与草稿撤销 UI、真实 WASAPI T0、真实端到端延迟分位数据（无真实 Key 与实机条件；无修复前后真实延迟可比较数据）。
+- **风险**：跨进程 T5→T7 依赖 wall clock，受时钟偏移/跳变影响；Electron 隐藏窗口的 `document.visibilityState` 与 `settings.visible` 组合仍需实机确认；控制器状态与锁有界但按 `max_segments` 淘汰最早终态，极短时间跨大量 Segment 的极端场景需真实压测确认。

@@ -66,6 +66,10 @@ class SpeechSegment:
     end_silence_ms: int = 0
     # V2.1：片段生成时刻（单调时钟），用于排队/过期延迟分解。
     created_at: float = field(default_factory=time.monotonic)
+    # V2.1.2：最后一帧有效语音结束的采集时间轴（纳秒）与 VAD 判定结束帧时间轴；
+    # 两者之差即真实句尾静音，用于精确计算 T0（不改变原有语音切分行为）。
+    last_speech_end_ts_ns: int = 0
+    vad_end_ts_ns: int = 0
 
 
 @dataclass(frozen=True)
@@ -370,6 +374,8 @@ class Segmenter:
             peak_dbfs=round(peak, 1),
             rms_dbfs=round(rms, 1),
             end_silence_ms=current.silence_ms,
+            last_speech_end_ts_ns=current.last_speech_ts_ns + self._frame_ms * 1_000_000,
+            vad_end_ts_ns=ts_ns + self._frame_ms * 1_000_000,
         )
         current.active = False
         current.frames = []
