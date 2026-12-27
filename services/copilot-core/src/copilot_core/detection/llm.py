@@ -17,7 +17,13 @@ from typing import Any
 
 import httpx
 
-from .answer import AnswerContext, AnswerResult, build_answer_messages
+from .answer import (
+    FAST_ANSWER_STYLES,
+    AnswerContext,
+    AnswerResult,
+    build_answer_messages,
+    build_fast_answer_messages,
+)
 from .classifier import Detection, QuestionType
 from .review import ReviewDecision
 from .state import Question
@@ -69,7 +75,11 @@ class DeepSeekClient:
             raise LlmNotConfigured("DEEPSEEK_API_KEY is not set")
         self.base_url = (base_url or os.environ.get("DEEPSEEK_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
         self.model = model or os.environ.get("DEEPSEEK_MODEL") or DEFAULT_MODEL
-        self._client = httpx.AsyncClient(transport=transport, timeout=timeout)
+        self._client = httpx.AsyncClient(
+            transport=transport,
+            timeout=timeout,
+            limits=httpx.Limits(max_connections=10, max_keepalive_connections=5, keepalive_expiry=30.0),
+        )
         self.last_error: LlmError | None = None
         self.last_success = False
 
@@ -278,6 +288,14 @@ def _parse_sse_data(data: str) -> str | None:
 class DeepSeekAnswerProvider:
     client: DeepSeekClient
     max_tokens: int = 400
+    # V2.1.1：极速首段模式；自然口语/简短回答走精简 Prompt，详细模式仍保留完整 Prompt。
+    fast_mode: bool = True
+    fast_max_tokens: int = 320
+
+    def build_messages(self, context: AnswerContext) -> tuple[list[dict[str, str]], int]:
+        if self.fast_mode and context.answer_style_key in FAST_ANSWER_STYLES:
+            return build_fast_answer_messages(context), min(self.max_tokens, self.fast_max_tokens)
+        return build_answer_messages(context), self.max_tokens
 
     async def answer(self, *, question: Question, context: Sequence[Question] = ()) -> AnswerResult:
         context_text = "\n".join(item.text for item in context[-5:])
@@ -301,8 +319,6 @@ class DeepSeekAnswerProvider:
         )
 
     async def stream(self, *, question: Question, context: AnswerContext) -> AsyncIterator[str]:
-        async for chunk in self.client.stream(
-            build_answer_messages(context),
-            max_tokens=self.max_tokens,
-        ):
+        messages, max_tokens = self.build_messages(context)
+        async for chunk in self.client.stream(messages, max_tokens=max_tokens):
             yield chunk

@@ -2,14 +2,33 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from ..asr.pipeline import AsrPipeline
+from ..asr.vad import Segmenter
 from ..config import AudioConfig
 from .session import AudioSession
 from .sink import InMemoryAudioSink
 from .source_stats import SourceStats
 from .stats import AudioCounters
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
 class AudioHub:
@@ -21,7 +40,13 @@ class AudioHub:
         self.sink = InMemoryAudioSink()
         self._sessions = 0
         self.source_stats: dict[str, SourceStats] = {}
-        self.pipeline = AsrPipeline()
+        # V2.1.1：VAD 句尾静音可配置（默认 300ms，缩短无意义等待）；长句自适应延长避免截断。
+        # 无真人语音样本时不得宣称该参数已通过真实面试验证。
+        segmenter = Segmenter(
+            end_silence_ms=_env_int("RTC_VAD_END_SILENCE_MS", 300),
+            adaptive_end_silence=_env_bool("RTC_VAD_ADAPTIVE_END_SILENCE", True),
+        )
+        self.pipeline = AsrPipeline(segmenter=segmenter)
 
     def open_session(self) -> AudioSession:
         """为一条新音频连接创建会话。

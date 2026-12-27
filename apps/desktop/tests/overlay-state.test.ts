@@ -260,6 +260,92 @@ describe('OverlayState memory governance (V2.1)', () => {
     expect(view.history).toHaveLength(HISTORY_LIMIT)
   })
 
+  it('shows draft state from answer.started and clears it without overwriting first segment', () => {
+    const state = new OverlayState()
+    state.applyAnswer(
+      answerEvent('answer.started', {
+        question: '请解释 Vue3 的响应式原理',
+        questionType: 'technical',
+        risk: 'reviewing',
+        draft: true,
+      }),
+    )
+    let view = state.snapshot()
+    expect(view.current?.draft).toBe(true)
+    expect(view.current?.answer).toBe('')
+    state.applyAnswer(answerEvent('answer.delta', { delta: '第一段核心结论。', draft: true }, { sequence: 2 }))
+    view = state.snapshot()
+    expect(view.current?.draft).toBe(true)
+    expect(view.current?.answer).toBe('第一段核心结论。')
+    // Final 确认：空 delta + draft=false 只清除草稿标记，不清空已显示首段
+    state.applyAnswer(answerEvent('answer.delta', { delta: '', draft: false }, { sequence: 3 }))
+    view = state.snapshot()
+    expect(view.current?.draft).toBe(false)
+    expect(view.current?.answer).toBe('第一段核心结论。')
+    state.applyAnswer(
+      answerEvent(
+        'answer.completed',
+        { answer: '第一段核心结论。后续补充。', finishReason: 'stop', usage: null, risk: 'safe' },
+        { sequence: 4 },
+      ),
+    )
+    view = state.snapshot()
+    expect(view.current?.draft).toBe(false)
+    expect(view.current?.answer).toBe('第一段核心结论。后续补充。')
+  })
+
+  it('prioritizes new question and keeps realtime answer across disconnect/reconnect polling', () => {
+    const state = new OverlayState()
+    state.applyAnswer(
+      answerEvent('answer.started', { question: '旧问题？', questionType: 'technical', risk: 'reviewing' }),
+    )
+    state.applyAnswer(
+      answerEvent(
+        'answer.completed',
+        { answer: '旧答案', finishReason: 'stop', usage: null, risk: 'safe' },
+        { sequence: 2 },
+      ),
+    )
+    // 新问题到达（草稿）立即切换为当前问题
+    state.applyAnswer(
+      answerEvent(
+        'answer.started',
+        { question: '新问题？', questionType: 'technical', risk: 'reviewing', draft: true },
+        { requestId: 'req_new', generation: 2, sequence: 1 },
+      ),
+    )
+    state.applyAnswer(
+      answerEvent(
+        'answer.delta',
+        { delta: '新答案首段。', draft: true },
+        { requestId: 'req_new', generation: 2, sequence: 2 },
+      ),
+    )
+    expect(state.snapshot().current?.requestId).toBe('req_new')
+    // Core 断线与恢复轮询不得覆盖实时答案事件
+    state.setCore({ ...CONNECTED, phase: 'disconnected', error: 'closed' })
+    state.setAudio({ connected: false, roles: {}, error: null })
+    let view = state.snapshot()
+    expect(view.current?.requestId).toBe('req_new')
+    expect(view.current?.answer).toBe('新答案首段。')
+    expect(view.current?.draft).toBe(true)
+    state.setCore(CONNECTED)
+    state.setAudio(AUDIO_OK)
+    view = state.snapshot()
+    expect(view.current?.answer).toBe('新答案首段。')
+    // 重连后继续追加
+    state.applyAnswer(
+      answerEvent(
+        'answer.delta',
+        { delta: '后续补充。', draft: false },
+        { requestId: 'req_new', generation: 2, sequence: 3 },
+      ),
+    )
+    view = state.snapshot()
+    expect(view.current?.answer).toBe('新答案首段。后续补充。')
+    expect(view.current?.draft).toBe(false)
+  })
+
   it('reset clears session state but keeps style and content protection', () => {
     const state = new OverlayState()
     pushQuestions(state, 3)

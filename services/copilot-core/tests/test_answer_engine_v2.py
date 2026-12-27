@@ -443,6 +443,7 @@ async def test_runtime_review_refines_question_type_without_losing_text() -> Non
         provider=provider,
         publish=recorder.publish,
         reviewer=ReviewService(call=review_call),
+        review_mode="blocking",
     )
     await runtime.submit_question(question, session_id="sess_review")
     await asyncio.wait_for(recorder.done.wait(), timeout=2)

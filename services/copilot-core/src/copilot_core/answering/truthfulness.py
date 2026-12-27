@@ -124,12 +124,17 @@ class RiskAssessment:
         }
 
 
+def is_personal_text(text: str) -> bool:
+    """判断问题文本是否明确指向候选人本人经历（供 RAG 决定是否注入简历内容）。"""
+    return bool(_PERSONAL_QUESTION.search(text or ""))
+
+
 def is_personal_question(context: AnswerContext) -> bool:
     if context.question_type in _PERSONAL_TYPES:
         return True
     if context.question_topic in _PERSONAL_TOPICS:
         return True
-    return bool(_PERSONAL_QUESTION.search(context.question_text or ""))
+    return is_personal_text(context.question_text)
 
 
 def evaluate_gate(context: AnswerContext) -> EvidenceGate:

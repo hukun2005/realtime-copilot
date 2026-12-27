@@ -1,6 +1,7 @@
 """ASR 评测指标。"""
 
 from .latency import LatencyRecord, percentile, summarize
+from .latency_trace import EndToEndLatencyTracker
 from .metrics import (
     AggregateScore,
     EditCounts,
@@ -39,6 +40,7 @@ from .truthfulness import TruthfulnessMetrics, evaluate_truthfulness
 __all__ = [
     "AggregateScore",
     "EditCounts",
+    "EndToEndLatencyTracker",
     "FinalStabilityReport",
     "LatencyRecord",
     "NumericAccuracy",

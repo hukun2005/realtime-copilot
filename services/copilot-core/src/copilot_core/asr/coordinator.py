@@ -32,6 +32,7 @@ class AsrCoordinator:
         broadcast: Callable[[Any], Awaitable[None]],
         logger: Any = None,
         segment_timeout_seconds: float = 15.0,
+        latency: Any = None,
     ) -> None:
         self._pipeline = pipeline
         self._tickets = tickets
@@ -39,6 +40,7 @@ class AsrCoordinator:
         self._broadcast = broadcast
         self._logger = logger
         self._segment_timeout = segment_timeout_seconds
+        self._latency = latency
         self._manager: AsrManager | None = None
         self._generation = 0
         self._epoch = 0
@@ -106,6 +108,7 @@ class AsrCoordinator:
                 segment_timeout_seconds=self._segment_timeout,
                 current_generation=lambda: self._generation,
                 logger=self._logger,
+                latency=self._latency,
             )
             self._manager = manager
 

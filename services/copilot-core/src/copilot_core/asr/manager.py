@@ -42,6 +42,7 @@ class AsrManager:
         retry_backoff_seconds: float = 0.2,
         max_revisions: int = 50,
         max_segment_age_seconds: float = 8.0,
+        latency: Any = None,
     ) -> None:
         self._pipeline = pipeline
         self._tickets = tickets
@@ -80,6 +81,9 @@ class AsrManager:
         self._max_segment_age = max(0.0, max_segment_age_seconds)
         self._queue_latency_ms: deque[float] = deque(maxlen=200)
         self._expired_segments = 0
+        # V2.1.1：每个 Segment 的 VAD 结束静音、排队等待、识别耗时与端到端（语音结束→Final）耗时。
+        self._segment_latency: deque[dict[str, Any]] = deque(maxlen=100)
+        self._latency = latency
 
     @property
     def state(self) -> AsrState:
@@ -127,6 +131,22 @@ class AsrManager:
                 if self._partial_stability
                 else 1.0
             ),
+            "errorRate": round(
+                self._errors / max(1, self._finals + self._errors), 4
+            ),
+            "vadEndToFinalP50Ms": round(
+                percentile(
+                    [item["vadEndToFinalMs"] for item in self._segment_latency], 50
+                ),
+                1,
+            ),
+            "vadEndToFinalP95Ms": round(
+                percentile(
+                    [item["vadEndToFinalMs"] for item in self._segment_latency], 95
+                ),
+                1,
+            ),
+            "segmentLatency": list(self._segment_latency)[-20:],
             "glossary": {
                 "corrections": self._glossary_corrections,
                 "numbers": self._number_corrections,
@@ -229,6 +249,13 @@ class AsrManager:
                     release(segment)
                 continue
             self._segment_started[segment.segment_id] = now
+            if self._latency is not None:
+                self._latency.mark_audio_end(
+                    segment.segment_id,
+                    source=segment.source,
+                    vad_end_monotonic=created_at,
+                    end_silence_ms=int(getattr(segment, "end_silence_ms", 0)),
+                )
             await self._transcribe(segment)
 
     async def _transcribe(self, segment: SpeechSegment) -> None:
@@ -299,6 +326,28 @@ class AsrManager:
                     result.segment_id,
                 )
                 return
+            now = time.monotonic()
+            started_at = self._segment_started.get(segment.segment_id)
+            end_to_final_ms = round(max(0.0, now - getattr(segment, "created_at", now)) * 1000, 1)
+            self._segment_latency.append(
+                {
+                    "segmentId": segment.segment_id,
+                    "source": segment.source,
+                    "endSilenceMs": int(getattr(segment, "end_silence_ms", 0)),
+                    "queueMs": round(
+                        max(0.0, (started_at - getattr(segment, "created_at", now)) * 1000)
+                        if started_at is not None
+                        else 0.0,
+                        1,
+                    ),
+                    "recognitionMs": round(
+                        max(0.0, (now - started_at) * 1000) if started_at is not None else 0.0, 1
+                    ),
+                    "vadEndToFinalMs": end_to_final_ms,
+                }
+            )
+            if self._latency is not None:
+                self._latency.mark_asr_final(segment.segment_id)
             glossary_result = self._glossary.normalize(result.text, confidence=result.confidence)
             final_text = glossary_result.text
             if glossary_result.changed:

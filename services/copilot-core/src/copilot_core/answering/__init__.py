@@ -6,6 +6,7 @@ from .factory import AnswerStack, build_answer_stack
 from .ingest import FinalGuard, is_meaningful
 from .models import AnswerTask, TaskState
 from .protocol import to_protocol
+from .provisional import FinalDecision, ProvisionalAnswerController, ProvisionalConfig
 from .publisher import AnswerEventPublisher, Subscription
 from .quality import AnswerQualityChecker, LlmQualityReviewer, QualityReport, caveat_for
 from .rag import RagContextBuilder
@@ -40,8 +41,11 @@ __all__ = [
     "EventPublisher",
     "EvidenceGate",
     "EvidenceLevel",
+    "FinalDecision",
     "FinalGuard",
     "LlmQualityReviewer",
+    "ProvisionalAnswerController",
+    "ProvisionalConfig",
     "QualityReport",
     "RagContextBuilder",
     "ReviewOutcome",

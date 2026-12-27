@@ -590,6 +590,7 @@ class AnswerStartedPayload(BaseModel):
     question_type: Annotated[AnswerQuestionType, Field(alias='questionType')]
     status: Literal['running']
     risk: AnswerRisk | None = None
+    draft: bool | None = None
 
 
 class AnswerDeltaPayload(BaseModel):
@@ -599,6 +600,7 @@ class AnswerDeltaPayload(BaseModel):
     )
     delta: Annotated[str, Field(max_length=8000)]
     risk: AnswerRisk | None = None
+    draft: bool | None = None
     risk_reasons: Annotated[AnswerRiskReasons | None, Field(alias='riskReasons')] = None
 
 

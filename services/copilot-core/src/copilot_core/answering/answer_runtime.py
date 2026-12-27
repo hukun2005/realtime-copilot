@@ -13,6 +13,7 @@ from typing import Protocol
 
 from ..detection import AnswerContext, Detection, Question, QuestionState, QuestionTopic, QuestionType
 from ..evaluation.latency import percentile
+from ..evaluation.latency_trace import EndToEndLatencyTracker
 from .events import RuntimeEvent
 from .models import AnswerTask, TaskState
 from .quality import AnswerQualityChecker, QualityReport, caveat_for
@@ -58,11 +59,26 @@ class AnswerRuntime:
         max_sessions: int = 32,
         stats_window: int = 200,
         dedupe_window_seconds: float = 8.0,
+        review_mode: str = "background",
+        review_confidence_threshold: float = 0.55,
+        latency: EndToEndLatencyTracker | None = None,
     ) -> None:
+        if review_mode not in ("blocking", "background", "off"):
+            raise ValueError(f"unknown review_mode: {review_mode}")
         self._provider = provider
         self._publish = publish
         self._context_factory = context_factory or _default_context
         self._reviewer = reviewer
+        self._review_mode = review_mode
+        self._review_threshold = review_confidence_threshold
+        self._latency = latency
+        self._review_tasks: dict[str, asyncio.Task[None]] = {}
+        self._review_deferred = 0
+        self._review_skipped = 0
+        self._background_review_rejected = 0
+        self._background_review_confirmed = 0
+        self._background_review_stale = 0
+        self._provisional_submissions = 0
         self._quality_checker = quality_checker
         self._quality_reviewer = quality_reviewer
         self._timeout_seconds = timeout_seconds
@@ -102,6 +118,7 @@ class AnswerRuntime:
         answer_style: str | None = None,
         parent_request_id: str | None = None,
         dedupe: bool = True,
+        provisional: bool = False,
     ) -> str:
         existing = self._question_requests.get((session_id, question.id))
         if (
@@ -146,7 +163,10 @@ class AnswerRuntime:
             generation=generation,
             answer_style=answer_style,
             parent_request_id=parent_request_id,
+            provisional=provisional,
         )
+        if provisional:
+            self._provisional_submissions += 1
         self._tasks[request_id] = task
         self._session_active[session_id] = request_id
         self._question_requests[(session_id, question.id)] = request_id
@@ -157,10 +177,62 @@ class AnswerRuntime:
         self.cleanup(keep=self._cleanup_keep)
         task.state = TaskState.RUNNING
         task.started_at = asyncio.get_running_loop().time()
+        if self._latency is not None:
+            self._latency.mark_runtime_start(
+                question_id=question.id,
+                request_id=request_id,
+                started_at=task.started_at,
+                segment_id=question.segment_id,
+            )
         self._handles[request_id] = asyncio.create_task(
             self._execute(task, project_id=project_id)
         )
         return request_id
+
+    async def confirm_provisional(self, request_id: str, question: Question) -> bool:
+        """ASR Final 与临时草稿基本一致时复用现有生成任务，不重复发起模型请求。
+
+        只更新问题文本/类型并通知前端草稿已确认；已流出的首段答案保持不变。
+        """
+        task = self._tasks.get(request_id)
+        if task is None or task.state is not TaskState.RUNNING or not task.provisional:
+            return False
+        task.provisional = False
+        task.question = question
+        self._question_requests[(task.session_id, question.id)] = request_id
+        for entry in self._history.get(task.session_id, []):
+            if entry.get("requestId") == request_id:
+                entry["question"] = question.text
+                entry["questionId"] = question.id
+                entry["questionType"] = question.question_type.value
+        self._sync_history(task)
+        await self._emit(
+            task,
+            "answer.delta",
+            {
+                "delta": "",
+                "risk": task.risk,
+                "riskReasons": list(task.risk_reasons),
+                "draft": False,
+            },
+        )
+        return True
+
+    def is_running(self, request_id: str) -> bool:
+        task = self._tasks.get(request_id)
+        return task is not None and task.state is TaskState.RUNNING
+
+    def provisional_request_for(self, session_id: str, segment_id: str) -> str | None:
+        """按会话与 segment 查找仍在运行的临时回答任务（供 Partial 控制器复用/确认）。"""
+        for task in self._tasks.values():
+            if (
+                task.provisional
+                and task.session_id == session_id
+                and task.question.segment_id == segment_id
+                and task.state is TaskState.RUNNING
+            ):
+                return task.request_id
+        return None
 
     async def regenerate(self, request_id: str, *, answer_style: str | None = None) -> str | None:
         """用新的回答风格重新生成指定任务的答案；原任务不存在返回 None。"""
@@ -178,31 +250,21 @@ class AnswerRuntime:
 
     async def _execute(self, task: AnswerTask, *, project_id: str | None) -> None:
         try:
-            await self._emit(
-                task,
-                "answer.started",
-                {
-                    "question": task.question.text,
-                    "questionType": task.question.question_type.value,
-                    "status": "running",
-                    # 尚未完成真实性检查前不能标记 safe
-                    "risk": RISK_REVIEWING,
-                },
-            )
-            if self._reviewer is not None:
-                detection = Detection(
-                    is_question=True,
-                    question_type=task.question.question_type,
-                    confidence=task.question.confidence,
-                    text=task.question.text,
-                    normalized_text=task.question.normalized_text,
-                    reason="runtime",
-                    source=task.question.source,
-                    segment_id=task.question.segment_id,
-                    topic=_topic_of(task.question),
-                    topic_confidence=task.question.topic_confidence,
-                    language=task.question.language,
-                )
+            started_payload: dict[str, object] = {
+                "question": task.question.text,
+                "questionType": task.question.question_type.value,
+                "status": "running",
+                # 尚未完成真实性检查前不能标记 safe
+                "risk": RISK_REVIEWING,
+            }
+            if task.provisional:
+                started_payload["draft"] = True
+            await self._emit(task, "answer.started", started_payload)
+            if task.question.confidence < self._review_threshold:
+                # 低置信度问题走谨慎处理：保留风险原因，不阻塞首段输出。
+                task.risk_reasons = ("low_confidence_question",)
+            if self._reviewer is not None and self._review_mode == "blocking":
+                detection = self._detection_of(task)
                 outcome = await self._reviewer.review(question=task.question, detection=detection)
                 if not self._reviewer.should_answer(outcome, detection):
                     self._advance_question(task.question, QuestionState.IGNORED)
@@ -218,6 +280,15 @@ class AnswerRuntime:
                     and outcome.question_type is not task.question.question_type
                 ):
                     task.question.question_type = outcome.question_type
+            elif self._reviewer is not None and self._review_mode == "background":
+                # V2.1.1：Review 不再阻塞首段回答；仅低置信度/疑似非问题/明显歧义才后台复核。
+                if self._needs_review(task):
+                    self._review_deferred += 1
+                    self._start_background_review(task)
+                else:
+                    self._review_skipped += 1
+            else:
+                self._review_skipped += 1
             self._advance_question(
                 task.question, QuestionState.CONFIRMED, QuestionState.ANSWERING
             )
@@ -239,6 +310,8 @@ class AnswerRuntime:
                             (asyncio.get_running_loop().time() - (task.started_at or 0.0)) * 1000, 1
                         )
                         self._first_token_ms.append(task.first_token_ms)
+                        if self._latency is not None:
+                            self._latency.mark_first_token(task.request_id)
                     task.text += chunk
                     # 流式风险检查：轻量确定性扫描（句末标点或每 24 字触发一次，避免每 chunk 全量重扫）
                     should_check = (
@@ -294,6 +367,11 @@ class AnswerRuntime:
                             "riskReasons": list(final_reasons),
                         },
                     )
+            if task.review_rejected or "review_rejected_after_output" in task.risk_reasons:
+                # 后台 Review 在已有输出后拒绝：不覆盖答案，但不得标记 SAFE。
+                final_risk = combine_risk(final_risk, RISK_REVIEWING)
+                if "review_rejected_after_output" not in final_reasons:
+                    final_reasons = (*final_reasons, "review_rejected_after_output")[:6]
             task.risk = final_risk
             task.risk_reasons = final_reasons
             self._advance_question(task.question, QuestionState.ANSWERED)
@@ -345,7 +423,9 @@ class AnswerRuntime:
         except Exception as error:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
                 self._advance_question(task.question, QuestionState.FAILED)
-                task.error = type(error).__name__
+                code = str(getattr(error, "code", "") or type(error).__name__)
+                retryable = bool(getattr(error, "retryable", False))
+                task.error = code
                 task.risk = RISK_FAILED
                 task.risk_reasons = ()
                 task.finish(TaskState.FAILED)
@@ -355,16 +435,98 @@ class AnswerRuntime:
                     task,
                     "answer.failed",
                     {
-                        "code": task.error,
+                        "code": code,
                         "message": "answer generation failed",
-                        "retryable": False,
+                        "retryable": retryable,
                         "risk": RISK_FAILED,
                     },
                 )
         finally:
             self._handles.pop(task.request_id, None)
+            self._cancel_review_task(task.request_id)
             if self._session_active.get(task.session_id) == task.request_id:
                 self._session_active.pop(task.session_id, None)
+            if self._latency is not None and task.state in (
+                TaskState.COMPLETED,
+                TaskState.CANCELLED,
+                TaskState.FAILED,
+            ):
+                self._latency.mark_terminal(
+                    task.request_id, task.state.value, draft=task.provisional
+                )
+
+    def _detection_of(self, task: AnswerTask) -> Detection:
+        return Detection(
+            is_question=True,
+            question_type=task.question.question_type,
+            confidence=task.question.confidence,
+            text=task.question.text,
+            normalized_text=task.question.normalized_text,
+            reason="runtime",
+            source=task.question.source,
+            segment_id=task.question.segment_id,
+            topic=_topic_of(task.question),
+            topic_confidence=task.question.topic_confidence,
+            language=task.question.language,
+        )
+
+    def _needs_review(self, task: AnswerTask) -> bool:
+        """仅低置信度、疑似非问题或存在明显识别歧义的正常问题才需要后台复核。"""
+        if task.provisional:
+            return False
+        question = task.question
+        if question.confidence < self._review_threshold:
+            return True
+        if question.question_type in (QuestionType.STATEMENT, QuestionType.GENERAL):
+            return True
+        return len(question.normalized_text.strip()) < 4
+
+    def _start_background_review(self, task: AnswerTask) -> None:
+        if self._reviewer is None:
+            return
+        # 同一任务只保留一个复核请求；旧复核不覆盖新任务。
+        existing = self._review_tasks.get(task.request_id)
+        if existing is not None and not existing.done():
+            return
+        self._review_tasks[task.request_id] = asyncio.create_task(
+            self._run_background_review(task), name=f"review-{task.request_id}"
+        )
+
+    async def _run_background_review(self, task: AnswerTask) -> None:
+        try:
+            detection = self._detection_of(task)
+            outcome = await self._reviewer.review(question=task.question, detection=detection)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return
+        finally:
+            self._review_tasks.pop(task.request_id, None)
+        if not self._is_current(task) or task.state is not TaskState.RUNNING:
+            # 已完成/已取消/已被新问题抢占：后台结果绝不覆盖已显示答案。
+            self._background_review_stale += 1
+            return
+        if not self._reviewer.should_answer(outcome, detection):
+            self._background_review_rejected += 1
+            if not task.text.strip():
+                await self.cancel(task.request_id, reason="review_rejected")
+            else:
+                task.review_rejected = True
+                if "review_rejected_after_output" not in task.risk_reasons:
+                    task.risk_reasons = (*task.risk_reasons, "review_rejected_after_output")[:6]
+            return
+        self._background_review_confirmed += 1
+        if (
+            outcome.decision in (ReviewStatus.CONFIRMED, ReviewStatus.UNCERTAIN)
+            and outcome.question_type is not QuestionType.STATEMENT
+            and outcome.question_type is not task.question.question_type
+        ):
+            task.question.question_type = outcome.question_type
+
+    def _cancel_review_task(self, request_id: str) -> None:
+        handle = self._review_tasks.pop(request_id, None)
+        if handle is not None and handle is not asyncio.current_task() and not handle.done():
+            handle.cancel()
 
     def _enrich_context(self, task: AnswerTask, context: AnswerContext) -> AnswerContext:
         """把会话历史（上一问/上一答/追问链）补进上下文；显式上下文优先。"""
@@ -500,6 +662,9 @@ class AnswerRuntime:
             self._cancelled += 1
             self._sync_history(task)
             await self._emit(task, "answer.cancelled", {"reason": reason})
+        self._cancel_review_task(request_id)
+        if self._latency is not None:
+            self._latency.mark_terminal(request_id, task.state.value, draft=task.provisional)
         self._cancel_latency_ms.append(
             round((asyncio.get_running_loop().time() - started) * 1000, 1)
         )
@@ -556,6 +721,14 @@ class AnswerRuntime:
             "cancelCapacity": self._cancel_latency_ms.maxlen,
             "oldAnswerOverwrites": 0,
             "staleDeltaSuppressed": self._stale_delta_suppressed,
+            "reviewMode": self._review_mode,
+            "reviewDeferred": self._review_deferred,
+            "reviewSkipped": self._review_skipped,
+            "backgroundReviewRejected": self._background_review_rejected,
+            "backgroundReviewConfirmed": self._background_review_confirmed,
+            "backgroundReviewStale": self._background_review_stale,
+            "pendingBackgroundReviews": len(self._review_tasks),
+            "provisionalSubmissions": self._provisional_submissions,
             "qualityIssues": dict(self._quality_issues),
             "trackedTasks": len(self._tasks),
             "trackedSessions": len(self._session_order),
@@ -623,6 +796,10 @@ class AnswerRuntime:
                     await handle
         for request_id in [rid for rid, handle in self._handles.items() if handle.done()]:
             self._handles.pop(request_id, None)
+        for handle in list(self._review_tasks.values()):
+            if not handle.done():
+                handle.cancel()
+        self._review_tasks.clear()
 
     async def clear_all(self) -> int:
         """V2.1 数据治理：取消活动任务并清空内存中的任务、会话历史、问答映射与去重缓存。
@@ -636,6 +813,10 @@ class AnswerRuntime:
                 handle.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await handle
+        for handle in list(self._review_tasks.values()):
+            if not handle.done():
+                handle.cancel()
+        self._review_tasks.clear()
         cleared = len(self._tasks)
         self._tasks.clear()
         self._handles.clear()

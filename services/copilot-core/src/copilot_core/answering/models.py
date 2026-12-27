@@ -40,6 +40,10 @@ class AnswerTask:
     # V2.1：流式风险状态（safe / reviewing / unsupported / failed）与原因。
     risk: str = "reviewing"
     risk_reasons: tuple[str, ...] = ()
+    # V2.1.1：基于 ASR Partial 提前创建的草稿回答（需在 Final 到达时确认或替换）。
+    provisional: bool = False
+    # V2.1.1：后台 Review 在已有输出后拒绝，最终风险不得标记为 safe。
+    review_rejected: bool = False
 
     def next_sequence(self) -> int:
         self.sequence += 1

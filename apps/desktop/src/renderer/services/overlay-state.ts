@@ -31,6 +31,8 @@ export interface OverlayQuestionView {
   /** V2.1 流式风险状态：safe | reviewing | unsupported | failed */
   risk: string
   riskReasons: string[]
+  /** V2.1.1：基于 ASR Partial 提前生成的草稿回答（Final 确认后清除）。 */
+  draft: boolean
 }
 
 export interface OverlayView {
@@ -160,6 +162,7 @@ export class OverlayState {
         errorCode: null,
         risk: 'reviewing',
         riskReasons: [],
+        draft: false,
       }
       this.questions.set(event.requestId, view)
       this.order = [event.requestId, ...this.order.filter((id) => id !== event.requestId)]
@@ -189,12 +192,14 @@ export class OverlayState {
         // 尚未完成真实性检查前不能标记 safe；缺省为 reviewing
         view.risk = risk ?? 'reviewing'
         view.riskReasons = riskReasons
+        view.draft = payload.draft === true
         this.currentId = event.requestId
         this.notice = null
         return true
       }
       case 'answer.delta': {
         if (view.state === 'idle') view.state = 'running'
+        if (typeof payload.draft === 'boolean') view.draft = payload.draft
         view.answer += String(payload.delta ?? '')
         if (risk) view.risk = risk
         if (riskReasons.length > 0) view.riskReasons = riskReasons
@@ -204,6 +209,7 @@ export class OverlayState {
         view.answer = String(payload.answer ?? view.answer)
         view.finishReason = String(payload.finishReason ?? 'stop')
         view.state = 'completed'
+        view.draft = false
         if (risk) view.risk = risk
         view.riskReasons = riskReasons
         return true
@@ -211,11 +217,13 @@ export class OverlayState {
       case 'answer.cancelled': {
         view.state = 'cancelled'
         view.finishReason = String(payload.reason ?? 'cancelled')
+        view.draft = false
         return true
       }
       case 'answer.failed': {
         view.state = 'failed'
         view.errorCode = String(payload.code ?? 'failed')
+        view.draft = false
         view.risk = risk ?? 'failed'
         view.riskReasons = riskReasons
         this.notice = `生成失败：${view.errorCode}`

@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AnswerEvent, CaptureOptions, CopilotBridge, ResumeProjectPatch, TranscriptEvent } from '../shared/bridge'
+import type {
+  AnswerEvent,
+  AnswerLatencyReport,
+  CaptureOptions,
+  CopilotBridge,
+  ResumeProjectPatch,
+  TranscriptEvent,
+} from '../shared/bridge'
 import type { CoreStatus } from '../shared/status'
 import type { OverlayCommand, OverlaySettings } from '../shared/overlay'
 
@@ -31,6 +38,8 @@ const bridge: CopilotBridge = {
     ipcRenderer.invoke('copilot:overlay-settings-update', patch) as ReturnType<CopilotBridge['updateOverlaySettings']>,
   regenerateAnswer: (requestId: string, style?: string) =>
     ipcRenderer.invoke('copilot:answer-regenerate', requestId, style) as ReturnType<CopilotBridge['regenerateAnswer']>,
+  reportAnswerLatency: (report: AnswerLatencyReport) =>
+    ipcRenderer.invoke('copilot:answer-latency', report) as ReturnType<CopilotBridge['reportAnswerLatency']>,
   onOverlayCommand: (listener: (command: OverlayCommand) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, command: OverlayCommand): void => {
       listener(command)
