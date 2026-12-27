@@ -83,7 +83,9 @@ def create_app(
         配置好的应用；``/docs`` 等自动文档已关闭，减少暴露面。
     """
     ui_connections: set[EventConnection] = set()
-    latency = EndToEndLatencyTracker()
+    latency = EndToEndLatencyTracker(
+        environment=os.environ.get("RTC_LATENCY_ENV", "unspecified")
+    )
 
     async def broadcast(event: Any) -> None:
         """把状态事件广播给所有 UI/bridge 连接（尽力而为）。"""
@@ -436,7 +438,7 @@ def create_app(
         payload: dict[str, Any],
         _: None = Depends(require_resume_token),
     ) -> dict[str, bool]:
-        """桌面端上报 T6（Electron 收到首个回答事件）与 T7（悬浮窗显示首段答案）。"""
+        """桌面端上报 T6（Electron 收到首个可读 answer.delta）与 T7（悬浮窗首段答案实际显示）。"""
         request_id = str(payload.get("requestId") or "").strip()
         if not request_id:
             raise HTTPException(status_code=400, detail="request_id_required")

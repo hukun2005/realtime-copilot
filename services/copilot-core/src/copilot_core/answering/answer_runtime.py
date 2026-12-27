@@ -79,6 +79,7 @@ class AnswerRuntime:
         self._background_review_confirmed = 0
         self._background_review_stale = 0
         self._provisional_submissions = 0
+        self._provisional_revoked = 0
         self._quality_checker = quality_checker
         self._quality_reviewer = quality_reviewer
         self._timeout_seconds = timeout_seconds
@@ -120,6 +121,16 @@ class AnswerRuntime:
         dedupe: bool = True,
         provisional: bool = False,
     ) -> str:
+        if provisional:
+            # V2.1.2 幂等保护：同一会话同一 Segment 只允许一个运行中的 provisional 请求。
+            for candidate in self._tasks.values():
+                if (
+                    candidate.provisional
+                    and candidate.session_id == session_id
+                    and candidate.question.segment_id == question.segment_id
+                    and candidate.state is TaskState.RUNNING
+                ):
+                    return candidate.request_id
         existing = self._question_requests.get((session_id, question.id))
         if (
             dedupe
@@ -183,6 +194,7 @@ class AnswerRuntime:
                 request_id=request_id,
                 started_at=task.started_at,
                 segment_id=question.segment_id,
+                provider=type(self._provider).__name__,
             )
         self._handles[request_id] = asyncio.create_task(
             self._execute(task, project_id=project_id)
@@ -192,10 +204,15 @@ class AnswerRuntime:
     async def confirm_provisional(self, request_id: str, question: Question) -> bool:
         """ASR Final 与临时草稿基本一致时复用现有生成任务，不重复发起模型请求。
 
+        同时支持仍在生成（RUNNING）与已完成（COMPLETED）的草稿：
         只更新问题文本/类型并通知前端草稿已确认；已流出的首段答案保持不变。
         """
         task = self._tasks.get(request_id)
-        if task is None or task.state is not TaskState.RUNNING or not task.provisional:
+        if (
+            task is None
+            or not task.provisional
+            or task.state not in (TaskState.RUNNING, TaskState.COMPLETED)
+        ):
             return False
         task.provisional = False
         task.question = question
@@ -206,6 +223,8 @@ class AnswerRuntime:
                 entry["questionId"] = question.id
                 entry["questionType"] = question.question_type.value
         self._sync_history(task)
+        if self._latency is not None:
+            self._latency.mark_draft_confirmed(request_id)
         await self._emit(
             task,
             "answer.delta",
@@ -216,6 +235,40 @@ class AnswerRuntime:
                 "draft": False,
             },
         )
+        return True
+
+    async def revoke_provisional(
+        self,
+        request_id: str,
+        *,
+        reason: str = "review_rejected",
+        outcome: str = "cancelled",
+    ) -> bool:
+        """撤销临时草稿（包括已经完成的草稿），并发送可识别的失效事件。
+
+        - RUNNING：复用 cancel 机制取消模型请求并发送 answer.cancelled{draft:true}；
+        - COMPLETED：将任务标记为已撤销、清空历史中的草稿正文并发送同样的失效事件；
+        - 仅 provisional 草稿可撤销，已确认/普通答案返回 False。
+        """
+        task = self._tasks.get(request_id)
+        if task is None or not task.provisional:
+            return False
+        if task.state is TaskState.RUNNING:
+            return await self.cancel(request_id, reason=reason, draft_outcome=outcome)
+        if task.state is not TaskState.COMPLETED:
+            return False
+        task.revoked = True
+        task.finish(TaskState.CANCELLED)
+        self._provisional_revoked += 1
+        self._sync_history(task)
+        self._mark_history_revoked(task)
+        self._cancel_review_task(request_id)
+        if self._latency is not None:
+            if outcome == "replaced":
+                self._latency.mark_draft_replaced(request_id)
+            else:
+                self._latency.mark_draft_cancelled(request_id)
+        await self._emit(task, "answer.cancelled", {"reason": reason, "draft": True})
         return True
 
     def is_running(self, request_id: str) -> bool:
@@ -378,33 +431,37 @@ class AnswerRuntime:
             task.finish(TaskState.COMPLETED)
             self._completed += 1
             self._sync_history(task)
-            await self._emit(
-                task,
-                "answer.completed",
-                {
-                    "answer": task.text,
-                    "finishReason": "stop",
-                    "usage": None,
-                    "risk": task.risk,
-                    "riskReasons": list(task.risk_reasons),
-                },
-            )
+            completed_payload: dict[str, object] = {
+                "answer": task.text,
+                "finishReason": "stop",
+                "usage": None,
+                "risk": task.risk,
+                "riskReasons": list(task.risk_reasons),
+            }
+            if task.provisional:
+                # 已完成但仍未经过 ASR Final 确认：客户端继续按草稿展示，等待确认/撤销。
+                completed_payload["draft"] = True
+            await self._emit(task, "answer.completed", completed_payload)
         except asyncio.CancelledError:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
                 self._advance_question(task.question, QuestionState.CANCELLED)
                 task.finish(TaskState.CANCELLED)
                 self._cancelled += 1
                 self._sync_history(task)
-                await self._emit(
-                    task,
-                    "answer.cancelled",
-                    {"reason": self._cancel_reasons.get(task.request_id, "user_cancelled")},
-                )
+                if task.provisional:
+                    self._mark_history_revoked(task)
+                cancelled_payload: dict[str, object] = {
+                    "reason": self._cancel_reasons.get(task.request_id, "user_cancelled")
+                }
+                if task.provisional:
+                    cancelled_payload["draft"] = True
+                await self._emit(task, "answer.cancelled", cancelled_payload)
             raise
         except TimeoutError:
             if task.state not in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
                 self._advance_question(task.question, QuestionState.FAILED)
                 task.error = "timeout"
+                task.error_retryable = True
                 task.risk = RISK_FAILED
                 task.risk_reasons = ()
                 task.finish(TaskState.FAILED)
@@ -426,6 +483,7 @@ class AnswerRuntime:
                 code = str(getattr(error, "code", "") or type(error).__name__)
                 retryable = bool(getattr(error, "retryable", False))
                 task.error = code
+                task.error_retryable = retryable
                 task.risk = RISK_FAILED
                 task.risk_reasons = ()
                 task.finish(TaskState.FAILED)
@@ -635,12 +693,27 @@ class AnswerRuntime:
                 entry["riskReasons"] = list(task.risk_reasons)
                 return
 
+    def _mark_history_revoked(self, task: AnswerTask) -> None:
+        """已撤销草稿不得在历史中保留为可用答案正文。"""
+        for entry in self._history.get(task.session_id, []):
+            if entry.get("requestId") == task.request_id:
+                entry["answer"] = ""
+                entry["state"] = TaskState.CANCELLED.value
+                entry["revoked"] = True
+                return
+
     def history(self, session_id: str, *, limit: int = 10) -> list[dict[str, object]]:
         """会话历史（按时间顺序，最多 limit 条）；不含密钥。"""
         entries = self._history.get(session_id, [])
         return [dict(entry) for entry in entries[-max(1, limit) :]]
 
-    async def cancel(self, request_id: str, reason: str = "user_cancelled") -> bool:
+    async def cancel(
+        self,
+        request_id: str,
+        reason: str = "user_cancelled",
+        *,
+        draft_outcome: str | None = None,
+    ) -> bool:
         task = self._tasks.get(request_id)
         if task is None or task.state in (TaskState.COMPLETED, TaskState.CANCELLED, TaskState.FAILED):
             return False
@@ -661,9 +734,20 @@ class AnswerRuntime:
             task.finish(TaskState.CANCELLED)
             self._cancelled += 1
             self._sync_history(task)
-            await self._emit(task, "answer.cancelled", {"reason": reason})
+            cancelled_payload: dict[str, object] = {"reason": reason}
+            if task.provisional:
+                cancelled_payload["draft"] = True
+                self._mark_history_revoked(task)
+            await self._emit(task, "answer.cancelled", cancelled_payload)
+        if task.provisional:
+            self._mark_history_revoked(task)
         self._cancel_review_task(request_id)
         if self._latency is not None:
+            if task.provisional:
+                if draft_outcome == "replaced":
+                    self._latency.mark_draft_replaced(request_id)
+                else:
+                    self._latency.mark_draft_cancelled(request_id)
             self._latency.mark_terminal(request_id, task.state.value, draft=task.provisional)
         self._cancel_latency_ms.append(
             round((asyncio.get_running_loop().time() - started) * 1000, 1)
@@ -701,6 +785,9 @@ class AnswerRuntime:
             "quality": task.quality,
             "risk": task.risk,
             "riskReasons": list(task.risk_reasons),
+            "provisional": task.provisional,
+            "retryable": task.error_retryable,
+            "revoked": task.revoked,
         }
 
     def metrics(self) -> dict[str, object]:
@@ -729,6 +816,7 @@ class AnswerRuntime:
             "backgroundReviewStale": self._background_review_stale,
             "pendingBackgroundReviews": len(self._review_tasks),
             "provisionalSubmissions": self._provisional_submissions,
+            "provisionalRevoked": self._provisional_revoked,
             "qualityIssues": dict(self._quality_issues),
             "trackedTasks": len(self._tasks),
             "trackedSessions": len(self._session_order),

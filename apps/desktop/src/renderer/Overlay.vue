@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import type { AnswerEvent, TranscriptEvent } from '../shared/bridge'
 import type { CoreStatus } from '../shared/status'
 import type { AnswerStyleKey, OverlayCommand, OverlaySettings } from '../shared/overlay'
@@ -11,6 +11,7 @@ import {
   OPACITY_MIN,
   answerStyleLabel,
 } from '../shared/overlay'
+import { AnswerLatencyTracker } from './services/answer-latency'
 import { OverlayState, type OverlayView } from './services/overlay-state'
 import { StatusPoller } from './services/status-poller'
 
@@ -71,50 +72,69 @@ function scheduleSync(): void {
   })
 }
 
-interface LatencyEntry {
-  receivedAtMs: number
-  displayed: boolean
+/** V2.1.2：确认首段答案已写入可见 DOM（窗口可见、内容匹配、尺寸/样式可见）。 */
+function isAnswerDomVisible(requestId: string, firstDelta: string): boolean {
+  if (settings.value && !settings.value.visible) return false
+  if (typeof document !== 'undefined' && (document.visibilityState === 'hidden' || document.hidden)) {
+    return false
+  }
+  const current = view.value.current
+  if (!current || current.requestId !== requestId || current.revoked) return false
+  if (typeof document === 'undefined') return false
+  const element = document.querySelector('.answer-text')
+  if (!element) return false
+  const text = element.textContent ?? ''
+  if (!text.includes(firstDelta)) return false
+  if (typeof element.getBoundingClientRect === 'function') {
+    const rect = element.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return false
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const style = window.getComputedStyle(element)
+    if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) {
+      return false
+    }
+  }
+  return true
 }
 
-const MAX_LATENCY_ENTRIES = 32
-const latencyEntries = new Map<string, LatencyEntry>()
-
-function trackAnswerLatency(event: AnswerEvent): void {
-  const requestId = event.requestId
-  if (!requestId) return
-  let entry = latencyEntries.get(requestId)
-  if (!entry) {
-    if (latencyEntries.size >= MAX_LATENCY_ENTRIES) {
-      const oldest = latencyEntries.keys().next().value
-      if (oldest) latencyEntries.delete(oldest)
-    }
-    entry = { receivedAtMs: Date.now(), displayed: false }
-    latencyEntries.set(requestId, entry)
-  }
-  const payload = (event.payload ?? {}) as unknown as Record<string, unknown>
-  const hasReadable = event.type === 'answer.delta' && String(payload.delta ?? '').length > 0
-  if (hasReadable && !entry.displayed) {
-    entry.displayed = true
-    const captured = entry
-    const report = (): void => {
-      void window.copilot
-        .reportAnswerLatency({
-          requestId,
-          receivedAtMs: captured.receivedAtMs,
-          displayedAtMs: Date.now(),
-        })
-        .catch(() => undefined)
-    }
+/** T7：等待 Vue nextTick 与渲染帧后确认 DOM 实际可见，再记录显示时间。 */
+function scheduleDisplayCheck(
+  requestId: string,
+  firstDelta: string,
+  done: (visible: boolean) => void,
+): () => void {
+  let cancelled = false
+  let frameId: number | null = null
+  const check = (): void => {
+    if (cancelled) return
     if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(report)
+      frameId = requestAnimationFrame(() => {
+        frameId = null
+        if (cancelled) return
+        done(isAnswerDomVisible(requestId, firstDelta))
+      })
     } else {
-      report()
+      done(isAnswerDomVisible(requestId, firstDelta))
     }
   }
-  if (event.type === 'answer.completed' || event.type === 'answer.cancelled' || event.type === 'answer.failed') {
-    latencyEntries.delete(requestId)
+  void nextTick().then(check, check)
+  return () => {
+    cancelled = true
+    if (frameId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(frameId)
+    }
+    frameId = null
   }
 }
+
+const latencyTracker = new AnswerLatencyTracker({
+  now: () => Date.now(),
+  scheduleDisplayCheck,
+  report: (report) => {
+    void window.copilot.reportAnswerLatency(report).catch(() => undefined)
+  },
+})
 
 function describe(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
@@ -147,7 +167,9 @@ const questionTypeLabel = computed(
 const answerStateLabel = computed(() => {
   const item = current.value
   if (!item) return '等待'
+  if (item.revoked) return '已撤销'
   if (item.draft && item.state === 'running') return '草稿 · 识别中'
+  if (item.draft && item.state === 'completed') return '草稿 · 待确认'
   return ANSWER_STATE_LABELS[item.state] ?? '等待'
 })
 const riskLabel = computed(() => RISK_LABELS[current.value?.risk ?? 'reviewing'] ?? '需核实')
@@ -300,8 +322,15 @@ onMounted(async () => {
   )
   unsubscribers.push(
     window.copilot.onAnswerEvent((event: AnswerEvent) => {
-      trackAnswerLatency(event)
-      state.applyAnswer(event)
+      // T6：在收到事件回调中立即取时间；只有首个有效非空 answer.delta 才会被记录。
+      const receivedAtMs = Date.now()
+      const accepted = state.applyAnswer(event)
+      const pendingDisplay = latencyTracker.handleEvent(event, accepted, receivedAtMs)
+      if (pendingDisplay) {
+        sync()
+        latencyTracker.trackDisplay(pendingDisplay)
+        return
+      }
       scheduleSync()
     }),
   )
@@ -339,7 +368,7 @@ onUnmounted(() => {
     cancelAnimationFrame(syncFrame)
     syncFrame = null
   }
-  latencyEntries.clear()
+  latencyTracker.dispose()
   for (const unsubscribe of unsubscribers.splice(0)) unsubscribe()
 })
 </script>
@@ -397,11 +426,12 @@ onUnmounted(() => {
         <span class="muted">
           {{ answerStateLabel }}
           <span v-if="current?.draft" class="pill" data-tone="warn">识别中 / 草稿</span>
-          <span v-if="current" class="pill" :data-tone="riskTone">{{ riskLabel }}</span>
+          <span v-if="current?.revoked" class="pill" data-tone="muted">已撤销</span>
+          <span v-if="current && !current.revoked" class="pill" :data-tone="riskTone">{{ riskLabel }}</span>
         </span>
       </div>
-      <pre class="answer-text">{{ current?.answer || (current ? (current.draft ? '识别中，草稿答案准备中…' : '思考中…') : '等待回答…') }}</pre>
-      <p v-if="current && current.risk !== 'safe' && riskReasons.length > 0" class="notice risk">
+      <pre class="answer-text">{{ current?.revoked ? '（草稿已撤销，不再作为有效答案）' : (current?.answer || (current ? (current.draft ? '识别中，草稿答案准备中…' : '思考中…') : '等待回答…')) }}</pre>
+      <p v-if="current && !current.revoked && current.risk !== 'safe' && riskReasons.length > 0" class="notice risk">
         {{ riskReasons.join('；') }}
       </p>
     </section>

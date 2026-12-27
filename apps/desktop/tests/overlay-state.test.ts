@@ -359,3 +359,115 @@ describe('OverlayState memory governance (V2.1)', () => {
     expect(state.snapshot().contentProtection).toBe(false)
   })
 })
+
+describe('OverlayState draft revocation (V2.1.2)', () => {
+  it('keeps a completed provisional draft marked until Final confirms it', () => {
+    const state = new OverlayState()
+    state.applyAnswer(
+      answerEvent('answer.started', { question: '请解释 Vue3 的响应式原理', questionType: 'technical', draft: true }),
+    )
+    state.applyAnswer(answerEvent('answer.delta', { delta: '草稿首段。', draft: true }, { sequence: 2 }))
+    state.applyAnswer(
+      answerEvent('answer.completed', { answer: '草稿首段。', finishReason: 'stop', usage: null, draft: true }, { sequence: 3 }),
+    )
+    let view = state.snapshot()
+    expect(view.current?.state).toBe('completed')
+    expect(view.current?.draft).toBe(true)
+    expect(view.current?.revoked).toBe(false)
+    expect(view.current?.answer).toBe('草稿首段。')
+
+    // Final 确认：已完成草稿收到空 delta + draft=false，只清除草稿标记
+    expect(state.applyAnswer(answerEvent('answer.delta', { delta: '', draft: false }, { sequence: 4 }))).toBe(true)
+    view = state.snapshot()
+    expect(view.current?.draft).toBe(false)
+    expect(view.current?.state).toBe('completed')
+    expect(view.current?.answer).toBe('草稿首段。')
+  })
+
+  it('revokes a completed draft when Final rejects the question', () => {
+    const state = new OverlayState()
+    state.applyAnswer(
+      answerEvent('answer.started', { question: '请解释 Vue3 的响应式原理', questionType: 'technical', draft: true }),
+    )
+    state.applyAnswer(answerEvent('answer.delta', { delta: '已完成草稿。', draft: true }, { sequence: 2 }))
+    state.applyAnswer(
+      answerEvent('answer.completed', { answer: '已完成草稿。', finishReason: 'stop', usage: null, draft: true }, { sequence: 3 }),
+    )
+    expect(
+      state.applyAnswer(
+        answerEvent('answer.cancelled', { reason: 'review_rejected', draft: true }, { sequence: 4 }),
+      ),
+    ).toBe(true)
+    const view = state.snapshot()
+    expect(view.current?.state).toBe('cancelled')
+    expect(view.current?.finishReason).toBe('review_rejected')
+    expect(view.current?.revoked).toBe(true)
+    expect(view.current?.draft).toBe(false)
+    expect(view.current?.answer).toBe('')
+  })
+
+  it('revokes a running draft and clears partial draft text', () => {
+    const state = new OverlayState()
+    state.applyAnswer(
+      answerEvent('answer.started', { question: '请解释 Vue3 的响应式原理', questionType: 'technical', draft: true }),
+    )
+    state.applyAnswer(answerEvent('answer.delta', { delta: '临时草稿片段。', draft: true }, { sequence: 2 }))
+    state.applyAnswer(
+      answerEvent('answer.cancelled', { reason: 'superseded', draft: true }, { sequence: 3 }),
+    )
+    const view = state.snapshot()
+    expect(view.current?.revoked).toBe(true)
+    expect(view.current?.answer).toBe('')
+    expect(view.current?.draft).toBe(false)
+  })
+
+  it('stale revocation for an old draft never touches the new question', () => {
+    const state = new OverlayState()
+    state.applyAnswer(
+      answerEvent('answer.started', { question: '旧问题？', questionType: 'technical', draft: true }),
+    )
+    state.applyAnswer(answerEvent('answer.delta', { delta: '旧草稿。', draft: true }, { sequence: 2 }))
+    state.applyAnswer(
+      answerEvent('answer.completed', { answer: '旧草稿。', finishReason: 'stop', usage: null, draft: true }, { sequence: 3 }),
+    )
+    // 新一代问题开始：旧未确认草稿被撤销
+    state.applyAnswer(
+      answerEvent(
+        'answer.started',
+        { question: '新问题？', questionType: 'technical' },
+        { requestId: 'req_new', generation: 2 },
+      ),
+    )
+    state.applyAnswer(
+      answerEvent('answer.delta', { delta: '新答案。' }, { requestId: 'req_new', generation: 2, sequence: 2 }),
+    )
+    const before = state.snapshot()
+    expect(before.current?.requestId).toBe('req_new')
+    expect(before.current?.answer).toBe('新答案。')
+    expect(before.current?.revoked).toBe(false)
+    const old = before.history.find((item) => item.requestId === 'req_1')
+    expect(old?.revoked).toBe(true)
+    expect(old?.answer).toBe('')
+
+    // 旧 generation 的撤销事件迟到：只影响旧 requestId，不影响新问题
+    state.applyAnswer(
+      answerEvent('answer.cancelled', { reason: 'review_rejected', draft: true }, { generation: 1, sequence: 4 }),
+    )
+    const after = state.snapshot()
+    expect(after.current?.requestId).toBe('req_new')
+    expect(after.current?.answer).toBe('新答案。')
+    expect(after.current?.state).toBe('running')
+    expect(after.current?.revoked).toBe(false)
+  })
+
+  it('keeps normal answer text on cancellation and does not mark it revoked', () => {
+    const state = new OverlayState()
+    state.applyAnswer(answerEvent('answer.started', { question: '什么是闭包？', questionType: 'technical' }))
+    state.applyAnswer(answerEvent('answer.delta', { delta: '闭包是函数和词法作用域。' }, { sequence: 2 }))
+    state.applyAnswer(answerEvent('answer.cancelled', { reason: 'user_cancelled' }, { sequence: 3 }))
+    const view = state.snapshot()
+    expect(view.current?.state).toBe('cancelled')
+    expect(view.current?.revoked).toBe(false)
+    expect(view.current?.answer).toBe('闭包是函数和词法作用域。')
+  })
+})

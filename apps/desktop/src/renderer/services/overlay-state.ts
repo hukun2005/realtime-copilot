@@ -33,6 +33,8 @@ export interface OverlayQuestionView {
   riskReasons: string[]
   /** V2.1.1：基于 ASR Partial 提前生成的草稿回答（Final 确认后清除）。 */
   draft: boolean
+  /** V2.1.2：草稿被 Final 否定/替换/取消后撤销；撤销后不得继续作为有效答案显示。 */
+  revoked: boolean
 }
 
 export interface OverlayView {
@@ -140,14 +142,31 @@ export class OverlayState {
   }
 
   applyAnswer(event: AnswerEvent): boolean {
-    const generation = this.generations.get(event.sessionId)
-    if (generation !== undefined && event.generation < generation) return false
-    if (generation === undefined || event.generation > generation) {
-      this.generations.set(event.sessionId, event.generation)
-    }
-    let view = this.questions.get(event.requestId)
-    if (view && TERMINAL.has(view.state)) return false
     const payload = (event.payload ?? {}) as unknown as Record<string, unknown>
+    const existing = this.questions.get(event.requestId)
+    const payloadDraft = payload.draft === true
+    // V2.1.2：针对已有草稿的撤销事件即使来自旧 generation，也只作用于该 requestId，
+    // 不得影响当前新问题，因此跳过会话级 generation 拦截。
+    const draftRevocation =
+      event.type === 'answer.cancelled' &&
+      existing !== undefined &&
+      (existing.draft || existing.revoked || payloadDraft)
+    if (!draftRevocation) {
+      const generation = this.generations.get(event.sessionId)
+      if (generation !== undefined && event.generation < generation) return false
+      if (generation === undefined || event.generation > generation) {
+        this.generations.set(event.sessionId, event.generation)
+      }
+    }
+    let view = existing
+    if (view && TERMINAL.has(view.state)) {
+      // V2.1.2：已完成的草稿仍可被 Final 确认（空 delta + draft=false）或撤销（answer.cancelled）。
+      const completedDraftConfirm =
+        view.draft && view.state === 'completed' && event.type === 'answer.delta' && payload.draft === false
+      const completedDraftRevoke =
+        view.draft && view.state === 'completed' && event.type === 'answer.cancelled'
+      if (!completedDraftConfirm && !completedDraftRevoke) return false
+    }
     if (!view) {
       view = {
         requestId: event.requestId,
@@ -163,6 +182,7 @@ export class OverlayState {
         risk: 'reviewing',
         riskReasons: [],
         draft: false,
+        revoked: false,
       }
       this.questions.set(event.requestId, view)
       this.order = [event.requestId, ...this.order.filter((id) => id !== event.requestId)]
@@ -176,11 +196,18 @@ export class OverlayState {
 
     switch (event.type) {
       case 'answer.started': {
-        // 新一代问题开始：旧一代仍在 running 的任务视为已被抢占。
+        // 新一代问题开始：旧一代仍在 running 的任务视为已被抢占；
+        // 未确认的已完成草稿也已失去被确认的机会，一并撤销。
         for (const other of this.questions.values()) {
-          if (other !== view && other.state === 'running' && other.generation < event.generation) {
+          if (other === view || other.generation >= event.generation) continue
+          if (other.state === 'running' || (other.draft && other.state === 'completed')) {
             other.state = 'cancelled'
             other.finishReason = 'superseded'
+            if (other.draft) {
+              other.draft = false
+              other.revoked = true
+              other.answer = ''
+            }
           }
         }
         view.question = String(payload.question ?? '')
@@ -189,6 +216,7 @@ export class OverlayState {
         view.answer = ''
         view.finishReason = null
         view.errorCode = null
+        view.revoked = false
         // 尚未完成真实性检查前不能标记 safe；缺省为 reviewing
         view.risk = risk ?? 'reviewing'
         view.riskReasons = riskReasons
@@ -209,15 +237,23 @@ export class OverlayState {
         view.answer = String(payload.answer ?? view.answer)
         view.finishReason = String(payload.finishReason ?? 'stop')
         view.state = 'completed'
-        view.draft = false
+        // V2.1.2：未经过 Final 确认的草稿完成后仍保持 draft 标记，等待确认或撤销。
+        view.draft = payload.draft === true
+        view.revoked = false
         if (risk) view.risk = risk
         view.riskReasons = riskReasons
         return true
       }
       case 'answer.cancelled': {
+        const wasDraft = view.draft || view.revoked || payloadDraft
         view.state = 'cancelled'
         view.finishReason = String(payload.reason ?? 'cancelled')
         view.draft = false
+        if (wasDraft) {
+          // 被撤销的草稿不得继续作为可直接使用的有效答案显示。
+          view.revoked = true
+          view.answer = ''
+        }
         return true
       }
       case 'answer.failed': {

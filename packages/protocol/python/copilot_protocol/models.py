@@ -614,6 +614,12 @@ class AnswerCompletedPayload(BaseModel):
     usage: AnswerUsage | None
     risk: AnswerRisk | None = None
     risk_reasons: Annotated[AnswerRiskReasons | None, Field(alias='riskReasons')] = None
+    draft: Annotated[
+        bool | None,
+        Field(
+            description='V2.1.2：已完成但仍未经过 ASR Final 确认的临时草稿；Final 确认后通过 answer.delta{draft:false} 清除。'
+        ),
+    ] = None
 
 
 class AnswerCancelledPayload(BaseModel):
@@ -629,6 +635,12 @@ class AnswerCancelledPayload(BaseModel):
         'timeout',
         'review_rejected',
     ]
+    draft: Annotated[
+        bool | None,
+        Field(
+            description='V2.1.2：被取消/撤销的是临时草稿（即使已完成）；客户端必须将其标记为已撤销且不得继续作为有效答案显示。'
+        ),
+    ] = None
 
 
 class AnswerFailedPayload(BaseModel):

@@ -24,8 +24,8 @@
 | 7 | 检查转写 | 对照真实问题文本检查转写结果与修订历史 `GET /api/asr/revisions` | 技术术语尽量正确；保留原始识别与修订；无重复 final | `test_asr_v2.py`、`test_transcript_*.py` | BLOCKED（真实 ASR 质量未测） |
 | 8 | 检查问题识别 | 观察问题区题型/追问标记；非问题语句不触发 | 问题被识别并分类；追问关联到父问题；低置信度由 Review 复核 | `test_answer_engine_v2.py`、`test_e2e_mock_pipeline.py` | 自动化覆盖（Mock）；真实语音下准确率 BLOCKED |
 | 9 | 检查回答质量 | 提问简历项目问题、通用技术问题、无证据问题 | 有证据项目问题引用 `[简历]/[代码推断]`；无证据不编造经历/数据；口语简洁；可切换风格 | `test_answer_engine_v2.py`、`test_answer_v2_eval.py` | 自动化覆盖（Mock SSE）；真实 LLM 效果 BLOCKED |
-| 10 | 检查流式输出 | 观察回答区逐字出现、完成后状态一致 | 首 Token 及时出现；`answer.completed` 与累计 delta 一致；超时/失败有提示 | `test_answer_runtime.py`、`test_answer_engine_v2.py`、`test_answer_protocol.py` | 自动化覆盖（Fake/Mock）；真实延迟 BLOCKED（见 `docs/PERFORMANCE.md`） |
-| 11 | 检查悬浮窗 | 设置页显示悬浮窗；验证置顶、不抢焦点、透明度、字号、拖拽、风格切换、历史切换 | 悬浮窗置顶且不抢焦点；参数即时生效并持久化；重启后保留 | 桌面 `overlay-settings.test.ts`、`overlay-state.test.ts`、`shortcut-registry.test.ts`（PR #53） | 自动化覆盖（逻辑）；Electron 实机 BLOCKED |
+| 10 | 检查流式输出 | 观察回答区逐字出现、完成后状态一致 | 首 Token 及时出现；`answer.completed` 与累计 delta 一致；超时/失败有提示 | `test_answer_runtime.py`、`test_answer_engine_v2.py`、`test_answer_protocol.py`、`test_fast_response_v211.py` | 自动化覆盖（Fake/Mock）；真实延迟 BLOCKED（见 `docs/PERFORMANCE.md` 第 6 节） |
+| 11 | 检查悬浮窗 | 设置页显示悬浮窗；验证置顶、不抢焦点、透明度、字号、拖拽、风格切换、历史切换、草稿/已撤销状态 | 悬浮窗置顶且不抢焦点；参数即时生效并持久化；重启后保留；草稿可确认或撤销且撤销后不显示为有效答案 | 桌面 `overlay-settings.test.ts`、`overlay-state.test.ts`、`answer-latency.test.ts`、`shortcut-registry.test.ts` | 自动化覆盖（逻辑）；Electron 实机 BLOCKED |
 | 12 | 检查连续追问 | 先问「项目为什么选择 Redis？」，再问「那如果 Redis 宕机呢？」 | 第二问识别为追问并继承父问题/上一答/主题上下文；旧任务不覆盖新答案 | `test_answer_engine_v2.py`、`test_performance_baseline.py` | 自动化覆盖（Mock）；真实对话 BLOCKED |
 | 13 | 检查设备切换 | 采集过程中切换默认音频设备 / 拔插设备 / 重启 sidecar | 自动恢复或明确错误提示；不崩溃；可重新开始采集 | C# 单测 | BLOCKED（需实机热插拔） |
 | 14 | 检查断网恢复 | 回答过程中断开网络再恢复 | 失败事件可重试；恢复后新问题正常；不出现旧答案覆盖 | `test_answer_runtime.py`、`test_core_connection` 相关桌面测试 | BLOCKED（需实机网络操作） |
@@ -71,3 +71,15 @@ Core 版本 / 提交：
 | 25 | 匿名化真人语音测试集 | 普通话/英文/中英混合/技术问题/连续追问/带噪/不同语速音量 | 单独报告真人 CER/术语/数字指标 | **BLOCKED**（无真人语料与录音条件，不得用合成冒充） |
 | 26 | API Key 安全存储实机评估 | 检查 Electron safeStorage/DPAPI 是否落盘、Core 获取方式、日志脱敏 | 不以明文持久化密钥 | 当前实现仅环境变量（未落盘、不入日志）；safeStorage/DPAPI **NOT_STARTED**；实机 **BLOCKED** |
 | 27 | 真实 DeepSeek 流式回答真实性 | 配置真实 Key，跑 `evaluation/dataset/truthfulness_v2.jsonl` 人工/模型评审 | 无证据个人经历编造率、降级回答率可测量 | **BLOCKED**（无真实 Key；确定性检查器结果不代表真实模型） |
+
+## V2.1.2 追加验收项（合并后质量治理；真实环境项当前 BLOCKED）
+
+> 自动化已覆盖部分以 Mock/FakeProvider/纯逻辑测试为准，不等同真实环境 PASS。以下实机项需在配置真实 Key、真实 ASR、真人语音与 Electron 实机后逐项回填证据。
+
+| # | 验收项 | 环境/步骤 | 期望 | 当前状态 |
+|---|---|---|---|---|
+| 28 | 同一问题 Provisional 不重复请求模型 | 开启 `RTC_PARTIAL_ANSWER=1`，真实 ASR 对同一问题连续输出多条 Partial | 同一 Segment 仅 1 次模型请求；完成后继续 Partial 不再请求；失败仅受控重试 | 自动化 PASS（Mock/FakeProvider，20 条 Partial/并发 Partial/受控重试）；真实 ASR **BLOCKED** |
+| 29 | Final 否定/替换已完成草稿的撤销 UI | 草稿已完整显示后，面试官最终语句被判定为非问题或内容实质变化；观察悬浮窗与历史 | 收到 `answer.cancelled{draft:true}` 后草稿立即标记“已撤销”、不再作为有效答案显示；新问题不受旧撤销影响 | 自动化 PASS（运行时事件 + `overlay-state.ts` 逻辑）；Electron 实机 **BLOCKED** |
+| 30 | T6 首个可读 delta / T7 实际可见显示 | Electron 实机观察首个非空 `answer.delta` 到首段文字可见；测试悬浮窗隐藏/最小化/多显示器/透明度变化 | T6 仅在首个可读 delta 记录（`answer.started`/空 delta 不算）；T7 在 Vue 更新+渲染帧+DOM 可见后记录；隐藏时不上报成功显示；同 request 仅一次 | 自动化 PASS（`answer-latency.test.ts` 纯逻辑）；Electron 实机 **BLOCKED** |
+| 31 | T0 真实最后有效语音帧 | 真实 WASAPI loopback + 真人语音，检查 `/api/latency/metrics` 中 `t0Source` 与 `speechEndToFirstDisplayRealT0` | 优先 `vad`（最后有效语音帧）；无法取得时标记 `estimated`，不得将估算 T0 声称为真实 T0 | 自动化 PASS（VAD 时间戳/AsrManager/估算标记）；真实音频 **BLOCKED** |
+| 32 | 真实端到端 T0–T7 延迟报告 | 配置真实 DeepSeek/ASR Key，设置 `RTC_LATENCY_ENV=real-interview`，完成真实面试问答后调用 `GET /api/latency/metrics` | 分别记录真实语音结束→首段显示、ASR Final→首段显示、首 Token、provisional 草稿/确认/替换耗时；每项含样本数/成功/失败/未完成展示/P50/P90/P95/环境/来源；Mock 与真实 Provider 数据分开 | **BLOCKED**（无真实 Key 与 Electron 实机；当前仅 Mock/FakeProvider 测试数据） |

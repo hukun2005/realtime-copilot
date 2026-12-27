@@ -250,11 +250,16 @@ class AsrManager:
                 continue
             self._segment_started[segment.segment_id] = now
             if self._latency is not None:
+                last_speech_mono, t0_source = _resolve_last_speech_monotonic(
+                    segment, created_at
+                )
                 self._latency.mark_audio_end(
                     segment.segment_id,
                     source=segment.source,
                     vad_end_monotonic=created_at,
                     end_silence_ms=int(getattr(segment, "end_silence_ms", 0)),
+                    last_speech_monotonic=last_speech_mono,
+                    t0_source=t0_source,
                 )
             await self._transcribe(segment)
 
@@ -455,3 +460,16 @@ class AsrManager:
                 error=self._tracker.error,
             )
         )
+
+
+def _resolve_last_speech_monotonic(
+    segment: SpeechSegment, created_at: float
+) -> tuple[float | None, str]:
+    """把 VAD 记录的最后有效语音帧换算到 monotonic 时间；无法换算时返回 estimated。"""
+    last_end_ns = int(getattr(segment, "last_speech_end_ts_ns", 0) or 0)
+    vad_end_ns = int(getattr(segment, "vad_end_ts_ns", 0) or 0)
+    if last_end_ns > 0 and vad_end_ns >= last_end_ns:
+        # 仅在同一采集时间轴上做差，再用 Python monotonic 的 T1 回推，避免跨时钟基准相减。
+        silence_seconds = (vad_end_ns - last_end_ns) / 1_000_000_000
+        return created_at - silence_seconds, "vad"
+    return None, "estimated"

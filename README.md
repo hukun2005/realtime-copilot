@@ -4,7 +4,7 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 
 ## 当前状态
 
-**Phase 1、Phase 2-A（音频协议）、Phase 2-B（WASAPI 采集）、Phase 2-C（采集控制面与安全）、P2-C.1 / P2-C.2（控制面加固）、P3 流式 ASR 运行时、P4 问题检测、P5 回答运行时（Review → RAG → SSE → 答案事件）已完成并有自动化测试。** 功能完成度统一以 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 为准，V2.0 审计与分阶段计划见 [docs/AUDIT_V2.md](docs/AUDIT_V2.md)。
+**Phase 1、Phase 2-A（音频协议）、Phase 2-B（WASAPI 采集）、Phase 2-C（采集控制面与安全）、P2-C.1 / P2-C.2（控制面加固）、P3 流式 ASR 运行时、P4 问题检测、P5 回答运行时（RAG → SSE → 答案事件）、V2.0/V2.1/V2.1.1 全部能力已完成并合并到 `main` 并有自动化测试；V2.1.2 质量治理（Provisional 生命周期、Final 撤销、T0–T7 精确计时、文档同步）在分支 `fix/v2.1.2-provisional-lifecycle-latency` 待审查，未合并。** 功能完成度统一以 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 为准，V2.0 审计与分阶段计划见 [docs/AUDIT_V2.md](docs/AUDIT_V2.md)。
 
 当前是可运行、可编译、可测试的跨语言工程：
 
@@ -32,13 +32,13 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 | 转写装配 / 缓冲 / SQLite 持久化 | **已实现**（P3.4；真实 WASAPI + Paraformer 2 分钟链路 PASS） |
 | 问题检测引擎（P4） | **TESTED**：规则检测/分类/追问/状态机；人工标注集评测通过，非真实会议 |
 | Core API（RI-6b） | 知识库检索/RAG 上下文/简历/个人资料/回答控制/GitHub 关联与分析 API 已接 |
-| 桌面端（RI-6） | **页面骨架已实现**：六视图切换；答案事件订阅/悬浮窗未接（PR #48 待合并） |
-| RAG（RI-5） | **TESTED**：项目证据/通用知识分离、引用、降级，已接入回答运行时；Hybrid/置信度未做 |
-| 知识库（RI-4） | **TESTED**：FTS5 四类来源、过滤、去重；向量/Hybrid 未做 |
+| 桌面端（RI-6） | **TESTED（逻辑）**：六视图切换、答案事件订阅、悬浮窗四区布局/历史/快捷键/内容保护/草稿撤销与 T6–T7 延迟上报已接入（PR #48/#53/V2.1/V2.1.1/V2.1.2）；Electron 实机与屏幕共享兼容性 **BLOCKED** |
+| RAG（RI-5） | **TESTED**：项目证据/通用知识分离、引用、降级、Hybrid 检索与置信度、Prompt Injection 隔离，已接入回答运行时；真实用户语料评测 **BLOCKED** |
+| 知识库（RI-4） | **TESTED**：FTS5 四类来源、过滤、去重、Hybrid（FTS5 + LIKE + 重排）检索；向量语义检索未做 |
 | 代码分析（RI-3） | **TESTED**：Tree 扫描、敏感排除、静态符号、证据报告、v5 版本、知识库写入与 API；UI 未做 |
 | GitHub 关联（RI-2） | **TESTED**：公开仓库读取、候选匹配、v4 状态存储、静态分析写入知识库、Core API；OAuth/PAT UI 未做 |
 | 简历解析（RI-1） | **TESTED**：后端/API/最小桌面 UI、规则项目提取；未做 LLM 抽取 |
-| LLM Review / 问答 | **TESTED（Mock）**：Answer Runtime + Review 门禁 + RAG 注入 + SSE 流式 + 取消 + 答案事件协议；真实 DeepSeek 非流式/Review PASS，真实流式 **BLOCKED**（无 Key） |
+| LLM Review / 问答 | **TESTED（Mock）**：Answer Runtime + 后台 Review（不阻塞首段）+ RAG 注入 + SSE 流式 + 取消 + 答案事件协议 + 证据等级门禁/流式风险；真实 DeepSeek 非流式/Review PASS，真实流式 **BLOCKED**（无 Key） |
 | 30 分钟 ASR 联合测试 | **PASS**（真实 WASAPI + 连接复用 + 转写落库；TTS 音频） |
 | 60 分钟 ASR 联合测试 | **PASS**（双来源 + 连接复用 + 转写落库；TTS 音频，非真人双讲） |
 | 进程级 loopback（按进程采集） | 能力探测已实现；目标应用 **NOT_VERIFIED** |
@@ -48,9 +48,11 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 | Segment 延迟（合成 TTS） | **已测**：Aliyun finalization P50 771.9ms / P95 2,228.2ms；非会议实时延迟 |
 | 真实会议 WER | **NOT_MEASURED** |
 | 腾讯会议 / 微信 PC 兼容 | **NOT_VERIFIED** |
-| 桌面悬浮窗（四区布局/快捷键/内容保护） | 尚未实现（V2.0 阶段五） |
+| 桌面悬浮窗（四区布局/快捷键/内容保护/历史/草稿撤销） | **TESTED（逻辑）**；Electron 实机与会议软件共享兼容性 **BLOCKED** |
+| Partial 提前草稿（V2.1.1，默认关闭 `RTC_PARTIAL_ANSWER`） | **TESTED（Mock）**：同 Segment 单次请求/受控重试、Final 确认复用/替换/撤销（含已完成草稿）、草稿指标；真实 ASR 延迟收益 **BLOCKED** |
+| 端到端延迟追踪 T0–T7（V2.1.2） | **TESTED（Mock/FakeProvider）**：T0 优先真实最后有效语音帧（否则标记 `estimated`）、T6 仅首个可读 delta、T7 在 nextTick+rAF 且 DOM 可见后记录；真实 DeepSeek/ASR/Electron 延迟 **BLOCKED** |
 
-性能目标（问题识别至首 Token P50 < 1s / P95 < 2s）尚未在真实环境测量；现有延迟数据仅为 ASR Segment 级合成 TTS 测量，详见 [TEST_PLAN.md](TEST_PLAN.md) 与 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)。
+性能目标（问题识别至首 Token P50 < 1s / P95 < 2s）尚未在真实环境测量；现有延迟数据仅为 ASR Segment 级合成 TTS 测量与本地 FakeProvider/Mock 基线，详见 [TEST_PLAN.md](TEST_PLAN.md) 与 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)。
 
 ## 设计文档
 
@@ -130,11 +132,11 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 
 | 范围 | 命令 | 当前结果（2026-12-26 基线） |
 |---|---|---|
-| Python（协议 + Core + 音频 + 控制面 + ASR + 检测 + 回答 + 知识库/简历/GitHub） | `uv run pytest -q` | 603 passed, 3 skipped（V2 阶段六后） |
+| Python（协议 + Core + 音频 + 控制面 + ASR + 检测 + 回答 + 知识库/简历/GitHub） | `uv run pytest -q` | 720 passed, 3 skipped（V2.1.2 分支） |
 | Python 静态检查 | `uv run ruff check .` | All checks passed |
 | C# | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
 | 协议（TypeScript） | `pnpm -C packages/protocol test` | 35 passed |
-| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 33 passed（含悬浮窗 14 个测试） |
+| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | 68 passed（10 文件，含 V2.1.2 T6/T7 与草稿撤销测试） |
 | 类型检查 | `pnpm -r --if-present run typecheck` | 通过（含 vue-tsc） |
 | 握手端到端 | `pwsh -File scripts/e2e-smoke.ps1` | PASS |
 | 音频端到端（60s） | `pwsh -File scripts/e2e-audio.ps1 -Seconds 60` | PASS：2995 帧、注入 6 次丢帧全部识别 |
@@ -172,10 +174,10 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 | P3 / P3.2.2 流式 ASR | VAD、会话级 Provider 运行时、Deepgram 参数与自检脚本完成；真实识别 **NOT_VERIFIED**（无 Key） |
 | P4 问题检测 | 完成（TESTED：规则检测/分类/追问/状态机；人工标注集，非真实会议） |
 | P5 DeepSeek 问答 | 完成（TESTED Mock：Answer Runtime/Review/RAG/SSE/取消/答案事件；真实流式 BLOCKED 无 Key） |
-| P6 Electron 悬浮窗 | 悬浮窗四区布局/置顶/透明度/字号/内容保护/自定义快捷键已实现（TESTED 逻辑，见 PR #53）；Electron 实机与屏幕共享兼容性 **BLOCKED** |
+| P6 Electron 悬浮窗 | 悬浮窗四区布局/置顶/透明度/字号/内容保护/自定义快捷键/历史/草稿撤销已实现（TESTED 逻辑，见 PR #53 与 V2.1/V2.1.2）；Electron 实机与屏幕共享兼容性 **BLOCKED** |
 | P7 Harness 集成 | 未开始 |
 | P8 独立运行 | 未开始 |
-| P9 性能优化 | 本地 FakeProvider 基线已建立（首 Token P50 15 ms / 取消 P95 0.2 ms / 旧答案覆盖 0 次，见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)）；真实 LLM 延迟 **BLOCKED** |
+| P9 性能优化 | 本地 FakeProvider 基线已建立（首 Token P50 15 ms / 取消 P95 0.2 ms / 旧答案覆盖 0 次，见 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)）；V2.1.1 取消 Review 前置等待、极速首段与 Partial 草稿已实现；V2.1.2 T0–T7 计时口径与 provisional 指标已实现并 TESTED（Mock）；真实 LLM/ASR/Electron 延迟 **BLOCKED** |
 | P10 Windows 打包 | 未开始 |
 
 ### V2.0 升级进度（分阶段 PR，已合并到 main）
@@ -191,10 +193,11 @@ Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_
 
 真实环境（真实 DeepSeek Key、真实 ASR、真人会议语料、设备热插拔、30 分钟采集、会议软件屏幕共享兼容性、Electron 实机）均为 **BLOCKED**，详见 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 与 [docs/ACCEPTANCE_V2.md](docs/ACCEPTANCE_V2.md)。
 
-### V2.1 专项（源码缺陷修复 / 真实性强化 / ASR 精度 / 桌面稳定性 / 长时间运行）
+### V2.1 / V2.1.1 / V2.1.2 专项（源码缺陷修复 / 真实性强化 / 1 秒极速响应 / 合并后质量治理）
 
-分阶段 PR 堆叠交付（未合并，等待审查）：PR1 缺陷复核与内存治理、PR2 AI 回答真实性与质量防护、PR3 ASR 术语/数字/稳定性、PR4 实时链路延迟分解与 VAD、PR5 Electron 轮询防重入/窗口恢复/快捷键生命周期、PR6 长时间运行压力测试、PR7 RAG 评测与检索优化、PR8 数据安全/文档统一/验收。
-
-- 详细状态与测试证据：[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)（V2.1 章节）
-- 最终交付报告（18 项）：[docs/DELIVERY_V2_1.md](docs/DELIVERY_V2_1.md)
-- 真实环境项（真实 Key、真人语料、Electron/多显示器/屏幕共享实机、30/60/120 分钟真实采集）仍为 **BLOCKED**，未用模拟结果冒充。
+- **V2.1（已合并 `main`，PR #55–#62）**：源码缺陷与内存治理、AI 回答真实性（证据等级门禁/流式风险/质量评估）、ASR 术语/数字/Partial-Final 稳定性、实时链路延迟分解与自适应 VAD、Electron 轮询防重入/窗口恢复/快捷键生命周期、30 分钟压力测试、RAG 评测与检索优化、数据安全与文档统一。
+- **V2.1.1（已合并 `main`，PR #63）**：取消回答前同步 LLM Review 前置等待（改为后台复核不阻塞首段）、极速首段回答与精简 Prompt、ASR Partial 提前草稿（`RTC_PARTIAL_ANSWER`，默认关闭）、VAD 句尾静音可配置（默认 300ms）、RAG 按需注入提速、悬浮窗首段流式展示、T0–T7 延迟追踪与客户端上报。
+- **V2.1.2（分支 `fix/v2.1.2-provisional-lifecycle-latency`，PR 待审查，未合并）**：同一 Segment Provisional 请求幂等与生命周期状态机（受控重试/并发锁/有界状态）、Final 确认复用/替换/撤销（含已完成草稿撤销事件 `answer.cancelled{draft:true}` 与历史清理）、延迟样本草稿状态与 provisional 指标（创建/确认/复用率/替换率/撤销率/失败率、草稿首段显示分位、Final 确认/替换耗时、重复模型请求计数）、T6 仅首个可读 `answer.delta`、T7 在 Vue `nextTick` + `requestAnimationFrame` 且 DOM 实际可见后记录、T0 优先真实最后有效语音帧（缺失标记 `estimated`）、Mock/真实 Provider 延迟分离、文档状态统一。
+- 详细状态与测试证据：[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)（V2.1 / V2.1.2 章节）
+- 交付报告：[docs/DELIVERY_V2_1.md](docs/DELIVERY_V2_1.md)
+- 真实环境项（真实 Key、真人语料、Electron/多显示器/屏幕共享实机、真实 ASR/DeepSeek 延迟、30/60/120 分钟真实采集）仍为 **BLOCKED**，未用模拟结果冒充。

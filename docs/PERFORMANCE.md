@@ -1,7 +1,7 @@
-# V2.0 性能基线报告
+# V2.0–V2.1.2 性能基线与延迟测量报告
 
-> 更新：2026-12-26。测量环境：Windows 本机、Python 3.12（uv）、FakeProvider（本地异步生成器）。
-> 原则：先建立可复现基线，再优化；禁止为了降低延迟牺牲回答真实性，禁止使用过期缓存回答当前问题。
+> 更新：2026-12-27（V2.1.2 延迟口径与 provisional 指标）。测量环境：Windows 本机、Python 3.12（uv）、FakeProvider / MockProvider（本地异步生成器）。
+> 原则：先建立可复现基线，再优化；禁止为了降低延迟牺牲回答真实性，禁止使用过期缓存回答当前问题；**Mock/FakeProvider 数据与真实 Provider 数据不得混合统计**。
 
 ## 1. 目标与当前状态
 
@@ -18,6 +18,7 @@
 说明：
 - 上表本地数字只衡量 Core 内部开销（问题已识别 → 运行时 → Provider 产出首个 chunk → 发布 delta 事件），**不包含** 真实 ASR 延迟、DeepSeek 网络往返、以及 Electron 渲染时间。
 - 不得把本地 FakeProvider 基线当作「真实面试端到端延迟」的验收结论。
+- V2.1.1/V2.1.2 的 1 秒极速响应目标（ASR Final 至首段显示 P50 ≤ 1000ms；真实语音结束至首段显示 P50 ≤ 1000ms / P95 ≤ 1500ms）当前仅有 Mock 口径测试与计时埋点，真实环境实测 **BLOCKED**（无 Key / 无 Electron 实机），详见第 6 节。
 
 ## 2. 复现方式
 
@@ -78,6 +79,7 @@ pnpm -C apps/desktop build
 ### 5.3 延迟分解（Segment 模式）
 - `AsrManager.snapshot().latencyBreakdown`：`queueP50Ms/queueP95Ms`（VAD 产出→ASR 开始）与 `asrP50Ms/asrP95Ms`（ASR 开始→Final）；`expiredSegments` 记录丢弃的过旧片段。
 - 完整链路（音频输入→VAD→Segment→ASR→问题识别→回答触发）在真实环境的分段延迟仍 BLOCKED（无真实音频/Key）。
+- V2.1.2 起 T0 优先使用 VAD 记录的最后有效语音帧时间（`SpeechSegment.last_speech_end_ts_ns` / `vad_end_ts_ns`），无法取得时标记 `t0Source="estimated"`；完整 T0–T7 口径与指标分母见第 6 节。
 
 ### 5.4 RAG 检索评测（K=6，临时 SQLite + 评测语料）
 | 指标 | 数值 |
@@ -93,3 +95,66 @@ pnpm -C apps/desktop build
 
 ### 5.5 回答真实性评测（确定性启发式，非语义 LLM 评审）
 `evaluation/dataset/truthfulness_v2.jsonl`（11 条）+ `tests/test_truthfulness_v2.py`：验证证据等级门禁、流式风险不提前标 safe、无证据个人陈述判 unsupported 并给 caveat、B 级 reviewing、失败 failed。真实 LLM 生成文本的无证据编造率需真实 Key 回填（BLOCKED），当前指标为确定性检查器在评测集上的表现，不代表真实模型整体编造率。
+
+## 6. V2.1.2 端到端延迟测量规范（T0–T7，TESTED：Mock/FakeProvider；真实环境 BLOCKED）
+
+> 实现：`services/copilot-core/src/copilot_core/evaluation/latency_trace.py`（`EndToEndLatencyTracker`）、`asr/vad.py`、`asr/manager.py`、`answering/answer_runtime.py`、`apps/desktop/src/renderer/Overlay.vue`、`apps/desktop/src/renderer/services/answer-latency.ts`。
+> 查询：`GET /api/latency/metrics`；桌面端通过 `POST /api/latency/client`（IPC `copilot:answer-latency`）上报 T6/T7。
+
+### 6.1 时间戳定义
+
+| 指标 | 定义 | 采集位置 | 时钟基准 |
+|---|---|---|---|
+| T0 | 面试官最后一帧有效语音结束 | VAD `SpeechSegment.last_speech_end_ts_ns` 与 `vad_end_ts_ns` 的采集时间轴差值，回推到 Python monotonic 的 T1 | Core monotonic（同轴差值换算） |
+| T1 | VAD 确认语音结束 | `SpeechSegment.created_at`（`AsrManager._consume`） | Core monotonic |
+| T2 | ASR Final 被 Core 接收 | `AsrManager` 接受 final 并调用 `mark_asr_final` | Core monotonic + wall |
+| T3 | 问题识别完成 | `QuestionEngine.ingest_final` 返回问题（或 Partial 触发草稿检测） | Core monotonic + wall |
+| T4 | AnswerRuntime 开始生成 | `task.started_at`（`mark_runtime_start`） | Core monotonic + wall |
+| T5 | 模型首个有效 Token 到达 | 首个非空 `answer.delta`（`mark_first_token`，幂等） | Core monotonic + wall |
+| T6 | Electron 收到首个可读 `answer.delta` | `Overlay.vue` 事件回调中立即记录 `receivedAtMs`（`answer.started`、空/纯空白 delta 不算，同 request 仅一次） | Electron wall clock |
+| T7 | 悬浮窗首段答案实际显示 | 接收有效 delta → `OverlayState` 更新 → `sync()` → Vue `nextTick()` → `requestAnimationFrame()` → 确认 `.answer-text` 已包含首段内容、窗口可见（`settings.visible` / `document.visibilityState`）、元素尺寸与样式可见 → 记录 `displayedAtMs` | Electron wall clock |
+
+**T0 口径说明（V2.1.2）：**
+- 优先使用 VAD 记录的真实最后有效语音帧（`last_speech_end_ts_ns` 与 `vad_end_ts_ns` 在同一采集时间轴上做差，再以 Python monotonic 的 T1 回推；不跨时钟基准直接相减）。
+- 无法取得真实最后语音帧时，回退 `T0 = T1 - end_silence_ms` 并标记 `t0Source="estimated"`；**禁止把估算 T0 宣称为真实 T0**。
+- 指标中 `t0Source` 分别统计 `vad` / `estimated` / `missing` 样本数；`speechEndToFirstDisplayRealT0` 仅统计 `t0Source="vad"` 的样本。
+
+**时钟与跨进程限制：**
+- 同一进程内耗时（`runtimeStartToFirstToken = T5 - T4`）使用 monotonic；
+- Core ↔ Electron 跨进程事件只能使用 wall clock（`T5→T6`、`T6→T7`、`T7-T0`、`T7-T2`），受系统时钟跳变与进程间偏移影响，报告中明确标注 `timebase`；
+- 不得将不同时间基准直接相减。
+
+### 6.2 指标定义与分母
+
+| 指标（`metrics()` 键） | 定义 | 分母 / 纳入样本 |
+|---|---|---|
+| `speechEndToFirstDisplay` | `T7 - T0` | `draftState ∈ {normal_answer, draft_confirmed}` 且已完成展示的样本；被替换/撤销/失败草稿不计入 |
+| `speechEndToFirstDisplayRealT0` | `T7 - T0` | 同上且 `t0Source="vad"` |
+| `asrFinalToFirstDisplay` | `T7 - T2` | 仅 `normal_answer`；已确认草稿在 Final 前已显示，不混入本项 |
+| `runtimeStartToFirstToken` | `T5 - T4`（monotonic） | 同时具备 T4/T5 的样本 |
+| `firstToken` | `T5 - T4`（monotonic，与上项同源） | 同上 |
+| `firstTokenToClientReceive` | `T6 - T5`（wall） | 同时具备 T5/T6 的样本 |
+| `clientReceiveToDisplay` | `T7 - T6`（wall） | 同时具备 T6/T7 的样本 |
+| `asrFinalToDetection` | `T3 - T2` | 同时具备 T2/T3 的样本 |
+| `detectionToRuntimeStart` | `T4 - T3` | 同时具备 T3/T4 的样本 |
+| `draftFirstDisplay` | `T7 - T0` | 所有已展示的临时草稿样本（按 `draftState` 另行分类） |
+| `draftRuntimeStartToDisplay` | `T7 - T4` | 已展示的临时草稿样本（草稿首段生成速度） |
+| `provisionalConfirmed.speechEndToFirstDisplay` | `T7 - T0` | `draftState="draft_confirmed"` 且已展示 |
+| `provisionalConfirmed.finalConfirmLatency` | 确认时间 - `T2` | `draftState="draft_confirmed"` 且具备 T2 |
+| `finalResolutionLatency` | 确认/替换/撤销时间 - `T2` | `draftState ∈ {draft_confirmed, draft_replaced, draft_cancelled}` 且具备 T2 |
+| `provisional` 计数/比率 | `created/confirmed/replaced/cancelled/failed/unresolved` 与 `reuseRate/replaceRate/cancelRate/failureRate` | 分母 `provisionalCreated`（有界样本窗口内创建的 provisional 样本数，`denominator="provisionalCreated"`） |
+| `duplicateModelRequests` | 同一 Segment 在旧临时请求未终结时再次启动生成的次数（目标 0） | 全局计数（有界窗口内） |
+| `oldAnswerOverwrites` | 已完成样本被迟到终态改写次数（目标 0） | 全局计数 |
+
+### 6.3 每项指标输出字段与统计隔离
+
+- 每个分位汇总均包含：`samples`（样本数）、`success`（成功样本数）、`failed`（失败样本数）、`pendingDisplay`（终态但未完成展示的样本数）、`p50Ms`、`p90Ms`、`p95Ms`；不提供单一平均值替代分位。
+- 顶层包含 `environment`（`RTC_LATENCY_ENV`，默认 `unspecified`）、`providers`（样本记录的 Provider 类名）、`t0Source`、`timebase`、`recent`（最近 10 条样本明细）。
+- 样本按 Provider 类名记录；当存在多个 Provider 时输出 `byProvider` 分组，**禁止将 Mock/FakeProvider 与真实 Provider 数据混合解读**。
+- 未实际显示（悬浮窗隐藏/DOM 不可见/取消/失败）的请求不会上报 T7，不会被统计为成功展示；已确认草稿进入正式首段显示统计，未确认/被替换/被撤销草稿只进入草稿统计。
+
+### 6.4 当前测量状态（截至 V2.1.2）
+
+- **自动化（Mock/FakeProvider）**：T0–T7 字段记录、幂等（同请求仅一次 T5/T6/T7）、provisional 确认/替换/撤销/失败统计、重复请求计数、T0 真实/估算标记、有界样本（`max_samples`）、1000 Segment 压力场景均有自动化测试（`test_fast_response_v211.py`、`answer-latency.test.ts`、`overlay-state.test.ts`）。
+- **真实环境（BLOCKED）**：本机未配置 `DEEPSEEK_API_KEY` 与真实 ASR Key，未在 Electron 实机执行真实面试延迟采集；因此**没有修复前后的真实延迟可比较数据**，不得将 Mock 数据写作真实环境成绩。
+- 真实环境采集方法：配置 Key 与 Electron 实机后，在真实面试问题场景调用 `GET /api/latency/metrics`，并设置 `RTC_LATENCY_ENV=real-interview`（与 `mock`/`ci-mock` 数据分开保存），分别记录真实语音结束→首段显示 P50/P95、ASR Final→首段显示 P50/P95、首 Token P50/P95，以及样本数/成功/失败/未完成展示数。
