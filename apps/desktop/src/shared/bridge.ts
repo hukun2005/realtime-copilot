@@ -1,6 +1,11 @@
 import type { EventOf } from '@realtime-copilot/protocol'
 import type { AudioStatus, CoreStatus, DesktopSnapshot } from './status'
 import type { OverlayCommand, OverlaySettings } from './overlay'
+import type {
+  ScreenshotDesktopEvent,
+  ScreenshotMode,
+  ScreenshotRegion,
+} from './screenshot'
 
 export interface TranscriptEvent {
   type: 'asr.partial' | 'asr.final'
@@ -95,6 +100,16 @@ export interface CopilotBridge {
   regenerateAnswer(requestId: string, style?: string): Promise<{ requestId: string }>
   /** 上报首段答案在悬浮窗实际显示的时间（用于 T6/T7 端到端延迟统计）。 */
   reportAnswerLatency(report: AnswerLatencyReport): Promise<void>
+  /** V2.2：启动一次截图问答采集（全屏 / 当前显示器 / 框选区域）；由用户主动触发。 */
+  captureScreenshot(mode: ScreenshotMode): Promise<{ requestId: string }>
+  /** 取消进行中的截图采集任务（传入 requestId 时仅取消对应任务）。 */
+  cancelScreenshot(requestId?: string): Promise<boolean>
+  /** 订阅主进程截图采集事件。 */
+  onScreenshotEvent(listener: (event: ScreenshotDesktopEvent) => void): () => void
+  /** 框选窗口提交选择结果（仅区域选择窗口调用）。 */
+  submitRegion(region: ScreenshotRegion): Promise<void>
+  /** 框选窗口取消选择（Esc / 关闭）。 */
+  cancelRegion(): Promise<void>
   /** 订阅主进程转发的快捷键/悬浮窗命令。 */
   onOverlayCommand(listener: (command: OverlayCommand) => void): () => void
   /** 订阅设置变化（来自设置面板或快捷键）。 */

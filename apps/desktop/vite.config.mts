@@ -12,6 +12,7 @@ export default defineConfig({
       input: {
         main: resolve('index.html'),
         overlay: resolve('overlay.html'),
+        region: resolve('region.html'),
       },
     },
   },

@@ -59,6 +59,16 @@ describe('overlay settings sanitize', () => {
     expect(sanitized.shortcuts.regenerate).not.toBe(DEFAULT_SHORTCUTS.toggle)
   })
 
+  it('provides a dedicated screenshot shortcut and sanitizes screenshot mode', () => {
+    expect(DEFAULT_SHORTCUTS.screenshot).toBe('CommandOrControl+Shift+Q')
+    const values = OVERLAY_ACTIONS.map((action) => DEFAULT_SHORTCUTS[action].toLowerCase())
+    expect(new Set(values).size).toBe(values.length)
+    expect(sanitizeOverlaySettings({ screenshotMode: 'display' }).screenshotMode).toBe('display')
+    expect(sanitizeOverlaySettings({ screenshotMode: 'fullscreen' }).screenshotMode).toBe('fullscreen')
+    expect(sanitizeOverlaySettings({ screenshotMode: 'bogus' }).screenshotMode).toBe('region')
+    expect(sanitizeOverlaySettings({ screenshotMode: 42 }).screenshotMode).toBe('region')
+  })
+
   it('cycles answer styles and exposes labels', () => {
     let style = ANSWER_STYLE_KEYS[0]!
     for (let index = 0; index < ANSWER_STYLE_KEYS.length; index += 1) {

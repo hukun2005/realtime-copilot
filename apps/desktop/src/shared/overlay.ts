@@ -1,5 +1,7 @@
 /** V2 阶段五：悬浮窗设置与快捷键（主进程 / preload / 渲染进程共享，纯函数便于测试）。 */
 
+import { isScreenshotMode, type ScreenshotMode } from './screenshot'
+
 export type AnswerStyleKey = 'natural' | 'concise' | 'detailed' | 'technical' | 'plain' | 'star'
 
 export interface AnswerStyleOption {
@@ -26,6 +28,7 @@ export type OverlayAction =
   | 'cycle-style'
   | 'shorter'
   | 'detailed'
+  | 'screenshot'
 
 export const OVERLAY_ACTIONS: OverlayAction[] = [
   'toggle',
@@ -35,6 +38,7 @@ export const OVERLAY_ACTIONS: OverlayAction[] = [
   'cycle-style',
   'shorter',
   'detailed',
+  'screenshot',
 ]
 
 export type ShortcutMap = Record<OverlayAction, string>
@@ -48,6 +52,8 @@ export interface OverlaySettings {
   /** 屏幕共享/录屏内容保护（Windows 上使用 SetWindowDisplayAffinity） */
   contentProtection: boolean
   answerStyle: AnswerStyleKey
+  /** V2.2：截图问答默认采集方式（全屏 / 当前显示器 / 框选区域）。 */
+  screenshotMode: ScreenshotMode
   shortcuts: ShortcutMap
 }
 
@@ -65,6 +71,7 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   'cycle-style': 'CommandOrControl+Alt+S',
   shorter: 'CommandOrControl+Alt+[',
   detailed: 'CommandOrControl+Alt+]',
+  screenshot: 'CommandOrControl+Shift+Q',
 }
 
 export const DEFAULT_OVERLAY_SETTINGS: OverlaySettings = {
@@ -73,6 +80,7 @@ export const DEFAULT_OVERLAY_SETTINGS: OverlaySettings = {
   fontScale: 1,
   contentProtection: true,
   answerStyle: 'natural',
+  screenshotMode: 'region',
   shortcuts: { ...DEFAULT_SHORTCUTS },
 }
 
@@ -140,6 +148,7 @@ export function sanitizeOverlaySettings(
     contentProtection:
       typeof input.contentProtection === 'boolean' ? input.contentProtection : defaults.contentProtection,
     answerStyle: isAnswerStyle(input.answerStyle) ? input.answerStyle : defaults.answerStyle,
+    screenshotMode: isScreenshotMode(input.screenshotMode) ? input.screenshotMode : defaults.screenshotMode,
     shortcuts,
   }
 }

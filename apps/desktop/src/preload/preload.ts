@@ -9,82 +9,85 @@ import type {
 } from '../shared/bridge'
 import type { CoreStatus } from '../shared/status'
 import type { OverlayCommand, OverlaySettings } from '../shared/overlay'
+import type { ScreenshotDesktopEvent, ScreenshotMode, ScreenshotRegion } from '../shared/screenshot'
+import {
+  isAllowedEventChannel,
+  isAllowedInvokeChannel,
+  type IpcEventChannel,
+  type IpcInvokeChannel,
+} from '../shared/ipc'
+
+/** 固定白名单 invoke：任何不在 shared/ipc.ts 白名单内的通道都会被拒绝。 */
+function invoke<T>(channel: IpcInvokeChannel, ...args: unknown[]): Promise<T> {
+  if (!isAllowedInvokeChannel(channel)) {
+    return Promise.reject(new Error(`IPC channel not allowed: ${channel}`))
+  }
+  return ipcRenderer.invoke(channel, ...args) as Promise<T>
+}
+
+/** 固定白名单事件订阅：返回取消函数。 */
+function subscribe<T>(channel: IpcEventChannel, listener: (payload: T) => void): () => void {
+  if (!isAllowedEventChannel(channel)) {
+    throw new Error(`IPC event channel not allowed: ${channel}`)
+  }
+  const handler = (_event: Electron.IpcRendererEvent, payload: T): void => {
+    listener(payload)
+  }
+  ipcRenderer.on(channel, handler)
+  return () => {
+    ipcRenderer.removeListener(channel, handler)
+  }
+}
 
 /**
- * 唯一暴露给渲染进程的接口：固定四个方法，没有通用 `send`/`invoke`。
+ * 唯一暴露给渲染进程的接口：固定白名单方法，没有通用 `send`/`invoke`。
  * 通道名与主进程 `registerIpc()` 一一对应。
  */
 const bridge: CopilotBridge = {
-  snapshot: () => ipcRenderer.invoke('copilot:snapshot') as ReturnType<CopilotBridge['snapshot']>,
-  audio: () => ipcRenderer.invoke('copilot:audio') as ReturnType<CopilotBridge['audio']>,
-  reconnect: () => ipcRenderer.invoke('copilot:reconnect') as ReturnType<CopilotBridge['reconnect']>,
-  resumes: () => ipcRenderer.invoke('copilot:resumes') as ReturnType<CopilotBridge['resumes']>,
+  snapshot: () => invoke<ReturnType<CopilotBridge['snapshot']> extends Promise<infer T> ? T : never>('copilot:snapshot'),
+  audio: () => invoke<Awaited<ReturnType<CopilotBridge['audio']>>>('copilot:audio'),
+  reconnect: () => invoke<Awaited<ReturnType<CopilotBridge['reconnect']>>>('copilot:reconnect'),
+  resumes: () => invoke<Awaited<ReturnType<CopilotBridge['resumes']>>>('copilot:resumes'),
   uploadResume: (fileName: string, data: ArrayBuffer) =>
-    ipcRenderer.invoke('copilot:resume-upload', fileName, data) as ReturnType<CopilotBridge['uploadResume']>,
+    invoke<Awaited<ReturnType<CopilotBridge['uploadResume']>>>('copilot:resume-upload', fileName, data),
   activateResume: (id: string) =>
-    ipcRenderer.invoke('copilot:resume-activate', id) as ReturnType<CopilotBridge['activateResume']>,
+    invoke<Awaited<ReturnType<CopilotBridge['activateResume']>>>('copilot:resume-activate', id),
   deleteResume: (id: string) =>
-    ipcRenderer.invoke('copilot:resume-delete', id) as ReturnType<CopilotBridge['deleteResume']>,
+    invoke<Awaited<ReturnType<CopilotBridge['deleteResume']>>>('copilot:resume-delete', id),
   updateResumeProject: (id: string, patch: ResumeProjectPatch) =>
-    ipcRenderer.invoke('copilot:resume-project-update', id, patch) as ReturnType<CopilotBridge['updateResumeProject']>,
+    invoke<Awaited<ReturnType<CopilotBridge['updateResumeProject']>>>('copilot:resume-project-update', id, patch),
   startCapture: (options: CaptureOptions) =>
-    ipcRenderer.invoke('copilot:capture-start', options) as ReturnType<CopilotBridge['startCapture']>,
-  stopCapture: () => ipcRenderer.invoke('copilot:capture-stop') as ReturnType<CopilotBridge['stopCapture']>,
+    invoke<Awaited<ReturnType<CopilotBridge['startCapture']>>>('copilot:capture-start', options),
+  stopCapture: () => invoke<Awaited<ReturnType<CopilotBridge['stopCapture']>>>('copilot:capture-stop'),
   cancelAnswer: (requestId: string) =>
-    ipcRenderer.invoke('copilot:answer-cancel', requestId) as ReturnType<CopilotBridge['cancelAnswer']>,
+    invoke<Awaited<ReturnType<CopilotBridge['cancelAnswer']>>>('copilot:answer-cancel', requestId),
   overlaySettings: () =>
-    ipcRenderer.invoke('copilot:overlay-settings') as ReturnType<CopilotBridge['overlaySettings']>,
+    invoke<Awaited<ReturnType<CopilotBridge['overlaySettings']>>>('copilot:overlay-settings'),
   updateOverlaySettings: (patch: Partial<OverlaySettings>) =>
-    ipcRenderer.invoke('copilot:overlay-settings-update', patch) as ReturnType<CopilotBridge['updateOverlaySettings']>,
+    invoke<Awaited<ReturnType<CopilotBridge['updateOverlaySettings']>>>('copilot:overlay-settings-update', patch),
   regenerateAnswer: (requestId: string, style?: string) =>
-    ipcRenderer.invoke('copilot:answer-regenerate', requestId, style) as ReturnType<CopilotBridge['regenerateAnswer']>,
+    invoke<Awaited<ReturnType<CopilotBridge['regenerateAnswer']>>>('copilot:answer-regenerate', requestId, style),
   reportAnswerLatency: (report: AnswerLatencyReport) =>
-    ipcRenderer.invoke('copilot:answer-latency', report) as ReturnType<CopilotBridge['reportAnswerLatency']>,
-  onOverlayCommand: (listener: (command: OverlayCommand) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, command: OverlayCommand): void => {
-      listener(command)
-    }
-    ipcRenderer.on('copilot:overlay-command', handler)
-    return () => {
-      ipcRenderer.removeListener('copilot:overlay-command', handler)
-    }
-  },
-  onOverlaySettings: (listener: (settings: OverlaySettings) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, settings: OverlaySettings): void => {
-      listener(settings)
-    }
-    ipcRenderer.on('copilot:overlay-settings', handler)
-    return () => {
-      ipcRenderer.removeListener('copilot:overlay-settings', handler)
-    }
-  },
-  onTranscriptEvent: (listener: (event: TranscriptEvent) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, transcript: TranscriptEvent): void => {
-      listener(transcript)
-    }
-    ipcRenderer.on('copilot:transcript-event', handler)
-    return () => {
-      ipcRenderer.removeListener('copilot:transcript-event', handler)
-    }
-  },
-  onAnswerEvent: (listener: (event: AnswerEvent) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, answer: AnswerEvent): void => {
-      listener(answer)
-    }
-    ipcRenderer.on('copilot:answer-event', handler)
-    return () => {
-      ipcRenderer.removeListener('copilot:answer-event', handler)
-    }
-  },
-  onCoreStatus: (listener: (status: CoreStatus) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, status: CoreStatus): void => {
-      listener(status)
-    }
-    ipcRenderer.on('copilot:core-status', handler)
-    return () => {
-      ipcRenderer.removeListener('copilot:core-status', handler)
-    }
-  },
+    invoke<Awaited<ReturnType<CopilotBridge['reportAnswerLatency']>>>('copilot:answer-latency', report),
+  captureScreenshot: (mode: ScreenshotMode) =>
+    invoke<Awaited<ReturnType<CopilotBridge['captureScreenshot']>>>('copilot:screenshot-capture', mode),
+  cancelScreenshot: (requestId?: string) =>
+    invoke<Awaited<ReturnType<CopilotBridge['cancelScreenshot']>>>('copilot:screenshot-cancel', requestId),
+  submitRegion: (region: ScreenshotRegion) =>
+    invoke<Awaited<ReturnType<CopilotBridge['submitRegion']>>>('copilot:screenshot-region-submit', region),
+  cancelRegion: () => invoke<Awaited<ReturnType<CopilotBridge['cancelRegion']>>>('copilot:screenshot-region-cancel'),
+  onOverlayCommand: (listener: (command: OverlayCommand) => void) =>
+    subscribe('copilot:overlay-command', listener),
+  onOverlaySettings: (listener: (settings: OverlaySettings) => void) =>
+    subscribe('copilot:overlay-settings', listener),
+  onTranscriptEvent: (listener: (event: TranscriptEvent) => void) =>
+    subscribe('copilot:transcript-event', listener),
+  onAnswerEvent: (listener: (event: AnswerEvent) => void) =>
+    subscribe('copilot:answer-event', listener),
+  onScreenshotEvent: (listener: (event: ScreenshotDesktopEvent) => void) =>
+    subscribe('copilot:screenshot-event', listener),
+  onCoreStatus: (listener: (status: CoreStatus) => void) =>
+    subscribe('copilot:core-status', listener),
 }
 
 contextBridge.exposeInMainWorld('copilot', bridge)

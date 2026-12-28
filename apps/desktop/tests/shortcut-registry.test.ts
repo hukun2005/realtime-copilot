@@ -59,6 +59,18 @@ describe('registerOverlayShortcuts', () => {
     expect(shortcut.unregistered).toHaveLength(OVERLAY_ACTIONS.length - 1)
   })
 
+  it('detects screenshot shortcut conflicts without affecting existing shortcuts', () => {
+    const shortcut = new FakeShortcut()
+    shortcut.conflict.add(DEFAULT_SHORTCUTS.screenshot)
+    const called: OverlayAction[] = []
+    const registration = registerOverlayShortcuts(shortcut, DEFAULT_SHORTCUTS, handlers(called))
+    expect(registration.failed).toEqual([{ action: 'screenshot', accelerator: DEFAULT_SHORTCUTS.screenshot }])
+    expect(registration.registered).not.toContain('screenshot')
+    expect(registration.registered).toContain('toggle-capture')
+    shortcut.callbacks.get(DEFAULT_SHORTCUTS['toggle-capture'])!()
+    expect(called).toEqual(['toggle-capture'])
+  })
+
   it('treats empty accelerators as failures', () => {
     const shortcut = new FakeShortcut()
     const registration = registerOverlayShortcuts(
