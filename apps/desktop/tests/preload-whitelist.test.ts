@@ -31,6 +31,18 @@ describe('preload IPC whitelist (V2.2)', () => {
     expect(preloadChannels).toContain('copilot:screenshot-forget')
     expect(preloadChannels).toContain('copilot:screenshot-save')
     expect(preloadChannels).toContain('copilot:screenshot-history-clear')
+    // 双向一致：shared/ipc.ts 中每个通道都必须出现在 preload 内联白名单/桥接中。
+    for (const channel of [...IPC_INVOKE_CHANNELS, ...IPC_EVENT_CHANNELS]) {
+      expect(preloadChannels).toContain(channel)
+    }
+  })
+
+  it('preload does not require local runtime modules (sandbox safety)', () => {
+    // sandbox preload 只能 require('electron')，不能 require 本地相对模块。
+    expect(preloadSource).toMatch(/import\s+type\s*\{[^}]*\}\s*from\s*'\.\.\/shared\/ipc'/)
+    expect(preloadSource).not.toMatch(/import\s+\{[^}]*\}\s*from\s*'\.\.\/shared\/ipc'/)
+    expect(preloadSource).toMatch(/const ALLOWED_INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>\(\[/)
+    expect(preloadSource).toMatch(/const ALLOWED_EVENT_CHANNELS: ReadonlySet<string> = new Set<string>\(\[/)
   })
 
   it('main process handlers only use whitelisted invoke channels', () => {
