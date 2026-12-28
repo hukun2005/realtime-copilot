@@ -2086,4 +2086,4 @@ v4 存储/关联状态。Python **487 passed / 3 skipped**；ruff 通过。
 | 2026-12-28 | V2.2 音频专项 PR #73：真实进程级 loopback（`WithProcessLoopback` + `BuildAsync`）、回退元数据与协议兼容扩展；tone-player 4s 199 帧/198 有声，无关进程 3s 149 帧/0 有声；C# 111 passed |
 | 2026-12-28 | V2.2 音频专项 PR #74：Core `AudioSourceManager`/`CaptureController`/HTTP API + Electron 音频来源管理 UI；Python 797 passed/3 skipped、协议 44 passed、桌面 118 passed、ruff 通过 |
 | 2026-12-28 | V2.2 音频真实 Windows E2E：`scripts/e2e-audio-sources.ps1` PASS（真实发现→进程级采集→进程退出回退系统回环→显式切换→旧 sidecar 退出→停止释放）；`-TestWeMeetDiscovery` 真实腾讯会议 `APP_FOUND` |
-| 2026-12-28 | V2.2 音频 30 分钟真实系统回环长稳（静音真实 WASAPI 流）：报告 `docs/reports/audio-soak-30m-loopback.json`；Level 4 腾讯会议会议语音与 60 分钟长稳 NOT_RUN |
+| 2026-12-28 | V2.2 音频 30 分钟真实系统回环长稳 PASS：1801.0 s / 90018 帧 / gaps=0 / duplicates=0 / invalid=0 / interruptions=0；Core 内存 77.36→39.0 MB，sidecar 64.3→61.96 MB，停止后 idle 且 sidecar 退出；报告 `docs/reports/audio-soak-30m-loopback.json` 与 `docs/reports/e2e-audio-sources-20261228.txt`；Level 4 腾讯会议会议语音与 60 分钟长稳 NOT_RUN |

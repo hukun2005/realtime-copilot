@@ -141,11 +141,11 @@ Core AudioHub / VAD / ASR / AnswerRuntime             Electron UI 音频来源�
 
 实际测试数量与逐项证据见 [PROJECT_STATUS.md](PROJECT_STATUS.md) 第 2/7.4 节；本节记录音频专项真实环境数据：
 
-- **真实设备/应用发现**：本机 build 26300，`--scan-audio` 冷启动约 260 ms（含 dotnet 进程启动；`durationMs` 为脚本内部耗时），返回多端点（含默认播放设备）与应用会话；输出经截断与 JSON 校验。实际端点数量随本机设备变化，不作为固定值。
-- **真实进程级 loopback（Level 3）**：`--probe-process-audio <tone-player pid>` 4 秒收到约 199 帧、198 个有声帧（peak ≈ -10.45 dBFS、rms ≈ -13.51 dBFS）；同时另一进程播放 tone 时采集无关 powershell 进程 3 秒收到 149 帧、0 个有声帧（-120 dBFS），证明进程隔离有效。
-- **真实 API 切换与回退**：`scripts/e2e-audio-sources.ps1` PASS：发现真实设备与应用 → 手动应用进程级采集收到可听帧 → 结束目标进程后回退系统回环并收到新可听帧（`fallback.used=true, fromMode=process, toMode=loopback`，记录 `fallbackHistory`）→ 显式切换 `loopback_only`（`generation` 递增，旧 sidecar 退出，无重复采集）→ 停止后 `state=idle` 且 sidecar 退出。
-- **腾讯会议发现（Level 3 部分）**：`scripts/e2e-audio-sources.ps1 -TestWeMeetDiscovery` 真实启动 WeMeet 客户端，扫描状态 `APP_FOUND`、`appFound=true`、含进程信息、`sessionFound=false`；测试后关闭进程。**不是 Level 4，不代表能采集腾讯会议会议音频。**
-- **30 分钟真实长稳**：`scripts/audio-soak.ps1 -Minutes 30`（真实系统回环 + 真实静音 WASAPI 流，`simulated=false`）结果见 `docs/reports/audio-soak-30m-loopback.json`：以报告中的帧总数、gaps/duplicates/invalid、中断次数、Core/sidecar 内存与 CPU、停止后资源释放为准。
+- **真实设备/应用发现**：本机 build 26300，`--scan-audio` 实测发现 13 个端点（含默认播放设备）、2 个应用会话，`durationMs=250 ms`（含 sidecar 扫描耗时，冷启动含 dotnet 启动约 260 ms），`processLoopback.supported=true`；输出经截断与 JSON 校验。实际端点数量随本机设备变化，不作为固定值。
+- **真实进程级 loopback（Level 3）**：`--probe-process-audio <tone-player pid>` 4 秒收到约 199 帧、198 个有声帧（peak ≈ -10.45 dBFS、rms ≈ -13.51 dBFS）；同时另一进程播放 tone 时采集无关 powershell 进程 3 秒收到 149 帧、0 个有声帧（-120 dBFS），证明进程隔离有效。真实 E2E 中进程级采集 28 帧、peak -10.5 dBFS。
+- **真实 API 切换与回退**：`scripts/e2e-audio-sources.ps1` PASS（输出见 `docs/reports/e2e-audio-sources-20261228.txt`）：发现真实设备 13 个/应用 2 个 → 手动应用进程级采集收到可听帧（28 帧，peak -10.5 dBFS，`sourceType=process_loopback`）→ 结束目标进程后回退系统回环并在重置帧基线后收到新的可听帧（20 帧，peak -10.5 dBFS；`fallback.used=true, fromMode=process, toMode=loopback, code=process_exited`，记录 `fallbackHistory`）→ 显式切换 `loopback_only`（新 sidecar PID 不同、旧 sidecar 退出、`generation` 由 1→2，收到 13 帧系统回环）→ 停止后 `state=idle` 且 sidecar 退出。
+- **腾讯会议发现（Level 3 部分）**：`scripts/e2e-audio-sources.ps1 -TestWeMeetDiscovery` 真实启动 `WeMeetApp.exe`（客户端 v3.46.11.413）时，扫描状态 `APP_FOUND`、`appFound=true`、含进程信息、`sessionFound=false`；另一次运行检测到已运行的腾讯会议并同样得到 `APP_FOUND`（未错误关闭已存在实例）。**不是 Level 4，不代表能采集腾讯会议会议音频。**
+- **30 分钟真实长稳**：`scripts/audio-soak.ps1 -Minutes 30`（真实系统回环 + 真实静音 WASAPI 流，`simulated=false`）PASS，报告 `docs/reports/audio-soak-30m-loopback.json`：运行 1801.0 s，60 个采样点，`framesReceived=totalFrames=90018`（≈50 fps），`gaps/duplicates/invalid/tooLarge/rateLimited/timestampRegressions/dropped` 全部为 0，中断 0 次，失败采样请求 0 次，平均 lastPeakDbfs=-108.81 dBFS（静音流）；Core 内存 77.36→39.0 MB（峰值 77.69 MB）、sidecar 内存 64.3→61.96 MB（峰值 69.41 MB）；Core CPU 20.17 s、sidecar CPU 25.55 s / 30 分钟；停止后 `captureIdleAfterStop=true`、`sidecarExitedAfterStop=true`。
 - **资源释放**：E2E 与长稳脚本在停止采集后断言 `state=idle` 且旧 sidecar PID 不再存在；切换时断言旧 sidecar 退出、新 sidecar PID 不同。
 - **性能与轮询**：UI 仅在总览页、窗口可见、Core 已连接时以 600ms 轮询 `/api/audio/status`（轻量、不触发扫描），以 5s 轮询发现快照（Core TTL 3s、并发合并）；手动“扫描 / 重新扫描”强制刷新。未使用事件通知以外的未授权高频 COM 轮询。
 

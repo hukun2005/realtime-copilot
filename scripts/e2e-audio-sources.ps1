@@ -25,6 +25,17 @@ $core = $null
 $player = $null
 $ambient = $null
 $weMeet = $null
+$weMeetLaunched = $false
+$weMeetLaunchTime = $null
+
+function Stop-LaunchedWeMeet {
+    if (-not $weMeetLaunched -or -not $weMeetLaunchTime) { return }
+    $started = @("WeMeetApp", "WMExternal", "XnnExternal", "WeMeetCrashHandler")
+    Get-Process -Name $started -ErrorAction SilentlyContinue |
+        Where-Object { $_.StartTime -ge $weMeetLaunchTime.AddSeconds(-2) } |
+        ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+    $script:weMeetLaunched = $false
+}
 
 function Get-VenvPython {
     foreach ($candidate in @((Join-Path $root ".venv/Scripts/python.exe"), (Join-Path $root ".venv/bin/python"))) {
@@ -211,6 +222,8 @@ try {
             $weMeetResult = (Invoke-Api "POST" "/api/audio/scan").tencentMeeting
             Write-Host "[audio-e2e] WeMeet already running; discovery state=$($weMeetResult.state) appFound=$($weMeetResult.appFound)"
         } else {
+            $weMeetLaunchTime = Get-Date
+            $weMeetLaunched = $true
             $weMeet = Start-Process -FilePath $exe -PassThru
             $weMeetResult = Wait-Until {
                 $snap = Invoke-Api "POST" "/api/audio/scan"
@@ -220,6 +233,8 @@ try {
             Write-Host "[audio-e2e] WeMeet discovery state=$($weMeetResult.state) appFound=$($weMeetResult.appFound) processCount=$($weMeetResult.processes.Count) rootPid=$($weMeetResult.rootProcessId) sessionFound=$($weMeetResult.sessionFound)"
             if ($weMeetResult.processes.Count -lt 1) { throw "WeMeet detected but no process details" }
             & taskkill /PID $weMeet.Id /T /F 2>$null | Out-Null
+            Start-Sleep -Milliseconds 500
+            Stop-LaunchedWeMeet
         }
     }
 
@@ -243,6 +258,7 @@ finally {
     if ($player -and -not $player.HasExited) { Stop-Process -Id $player.Id -Force -ErrorAction SilentlyContinue }
     if ($ambient -and -not $ambient.HasExited) { Stop-Process -Id $ambient.Id -Force -ErrorAction SilentlyContinue }
     if ($weMeet -and -not $weMeet.HasExited) { & taskkill /PID $weMeet.Id /T /F 2>$null | Out-Null }
+    Stop-LaunchedWeMeet
     if ($corePid -and $corePid -ne $core.Id) { Stop-Process -Id $corePid -Force -ErrorAction SilentlyContinue }
     if ($core -and -not $core.HasExited) { Stop-Process -Id $core.Id -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Milliseconds 500
