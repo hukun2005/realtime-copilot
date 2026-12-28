@@ -76,6 +76,9 @@ let unsubscribeAnswer: (() => void) | null = null
 let unsubscribeScreenshot: (() => void) | null = null
 let screenshotService: ScreenshotCaptureService | null = null
 const activeScreenshots = new Map<string, { controller: AbortController; mode: ScreenshotMode; triggeredAt: number }>()
+/** 最近截图的内存图片副本（有界 8 条，仅用于“重新分析”，退出/清除时释放，不落盘）。 */
+const capturedScreenshots = new Map<string, { capture: ScreenshotCapture; mode: ScreenshotMode }>()
+const MAX_RETAINED_CAPTURES = 8
 const trackedScreenshots = new Set<string>()
 const MAX_TRACKED_SCREENSHOTS = 64
 const MAX_CONCURRENT_SCREENSHOTS = 3
@@ -433,11 +436,37 @@ async function readScreenshotCoreError(response: Response): Promise<{
   }
 }
 
+function rememberScreenshotCapture(requestId: string, mode: ScreenshotMode, capture: ScreenshotCapture): void {
+  capturedScreenshots.delete(requestId)
+  capturedScreenshots.set(requestId, { capture, mode })
+  while (capturedScreenshots.size > MAX_RETAINED_CAPTURES) {
+    const oldest = capturedScreenshots.keys().next().value
+    if (oldest === undefined) break
+    capturedScreenshots.delete(oldest)
+  }
+}
+
+async function reanalyzeScreenshot(requestId: string, style?: string): Promise<{ requestId: string }> {
+  const retained = capturedScreenshots.get(requestId)
+  if (!retained) {
+    throw new Error('截图内容已清除，请重新截图')
+  }
+  const nextId = `req_${randomUUID().replace(/-/g, '')}`
+  const nextCapture: ScreenshotCapture = { ...retained.capture, requestId: nextId }
+  rememberScreenshotCapture(nextId, retained.mode, nextCapture)
+  const now = Date.now()
+  emitScreenshotEvent({ type: 'capture.started', requestId: nextId, mode: retained.mode, ts: now })
+  emitScreenshotEvent({ type: 'capture.completed', requestId: nextId, mode: retained.mode, capture: nextCapture, ts: now })
+  void analyzeCaptureOnCore(nextId, retained.mode, nextCapture, now, style)
+  return { requestId: nextId }
+}
+
 async function analyzeCaptureOnCore(
   requestId: string,
   mode: ScreenshotMode,
   capture: ScreenshotCapture,
   triggeredAt: number,
+  style?: string,
 ): Promise<void> {
   trackScreenshotRequest(requestId)
   try {
@@ -449,6 +478,7 @@ async function analyzeCaptureOnCore(
         mode,
         triggeredAt,
         capturedAt: capture.capturedAt,
+        ...(style ? { style } : {}),
         images: capture.images.map((image) => ({
           imageId: image.id,
           dataUrl: image.dataUrl,
@@ -616,6 +646,7 @@ function startScreenshotCapture(modeInput: ScreenshotMode): { requestId: string 
   void (async () => {
     try {
       const capture = await getScreenshotService().capture(mode, controller.signal, requestId)
+      rememberScreenshotCapture(requestId, mode, capture)
       emitScreenshotEvent({ type: 'capture.completed', requestId, mode, capture, ts: Date.now() })
       void analyzeCaptureOnCore(requestId, mode, capture, startedAt)
     } catch (error) {
@@ -869,6 +900,12 @@ function registerIpc(): void {
   ipcMain.handle('copilot:screenshot-regenerate', (_event, requestId: string, style?: string) =>
     screenshotRegenerate(requestId, style),
   )
+  ipcMain.handle('copilot:screenshot-reanalyze', (_event, requestId: string, style?: string) =>
+    reanalyzeScreenshot(requestId, style),
+  )
+  ipcMain.handle('copilot:screenshot-forget', (_event, requestId: string) => ({
+    forgotten: typeof requestId === 'string' && capturedScreenshots.delete(requestId),
+  }))
   ipcMain.handle('copilot:screenshot-latency', (_event, report: ScreenshotLatencyReport) =>
     reportScreenshotLatency(report),
   )
@@ -893,7 +930,10 @@ function registerIpc(): void {
   ipcMain.handle('copilot:screenshot-region-cancel', () => {
     closePendingRegion(null)
   })
-  ipcMain.handle('copilot:screenshot-clear', () => ({ cleared: clearScreenshotTempFiles() }))
+  ipcMain.handle('copilot:screenshot-clear', () => {
+    capturedScreenshots.clear()
+    return { cleared: clearScreenshotTempFiles() }
+  })
   ipcMain.handle('copilot:overlay-settings', () => settingsStore?.get() ?? null)
   ipcMain.handle('copilot:overlay-settings-update', (_event, patch: Partial<OverlaySettings>) => {
     if (!settingsStore) {
@@ -1040,6 +1080,7 @@ app.on('before-quit', () => {
     task.controller.abort()
   }
   activeScreenshots.clear()
+  capturedScreenshots.clear()
   for (const requestId of trackedScreenshots) {
     void cancelCoreScreenshot(requestId, 'app_quit')
   }

@@ -115,6 +115,10 @@ export interface CopilotBridge {
   screenshotFollowUp(requestId: string, question: string, style?: string): Promise<{ requestId: string }>
   /** 使用同一题目识别结果重新生成回答；返回新的任务 requestId。 */
   screenshotRegenerate(requestId: string, style?: string): Promise<{ requestId: string }>
+  /** 基于当前截图原始图片重新执行识别与分析；返回新的任务 requestId。 */
+  reanalyzeScreenshot(requestId: string, style?: string): Promise<{ requestId: string }>
+  /** 清除主进程为该截图任务保留的内存图片副本（不删除历史列表）。 */
+  forgetScreenshot(requestId: string): Promise<{ forgotten: boolean }>
   /** 上报截图首段答案在桌面实际显示时间（独立截图 T6 指标）。 */
   reportScreenshotLatency(report: ScreenshotLatencyReport): Promise<{ recorded: boolean }>
   /** 订阅主进程截图采集与 Core 截图事件。 */

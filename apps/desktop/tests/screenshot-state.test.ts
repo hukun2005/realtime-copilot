@@ -127,4 +127,23 @@ describe('ScreenshotOverlayState (V2.2)', () => {
     expect(state.apply({ type: 'screenshot.delta', requestId: 'req_missing', payload: { delta: 'x' } }, 1)).toBe(false)
     expect(state.apply({ type: 'capture.started', requestId: '', mode: 'display', ts: 1 }, 1)).toBe(false)
   })
+
+  it('supports follow-up tasks and selecting history without overwriting tasks', () => {
+    const state = new ScreenshotOverlayState()
+    state.apply({ type: 'screenshot.started', requestId: 'req_parent', payload: { mode: 'region' } }, 10)
+    state.apply({ type: 'screenshot.completed', requestId: 'req_parent', payload: { answer: '主回答' } }, 20)
+    state.apply(
+      { type: 'screenshot.started', requestId: 'req_child', payload: { mode: 'follow_up', parentRequestId: 'req_parent' } },
+      30,
+    )
+    expect(state.snapshot().current?.mode).toBe('follow_up')
+    state.apply({ type: 'screenshot.delta', requestId: 'req_child', payload: { delta: '追问回答' } }, 40)
+    expect(state.snapshot().current?.answer).toBe('追问回答')
+    expect(state.select('req_parent')).toBe(true)
+    expect(state.snapshot().current?.requestId).toBe('req_parent')
+    expect(state.snapshot().current?.answer).toBe('主回答')
+    expect(state.snapshot().history.map((item) => item.requestId)).toContain('req_child')
+    expect(state.select('req_missing')).toBe(false)
+    expect(state.snapshot().current?.requestId).toBe('req_parent')
+  })
 })
