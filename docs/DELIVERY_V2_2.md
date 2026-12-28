@@ -12,12 +12,11 @@
 | PR3 #67 | 编程题专项回答引擎 | https://github.com/hukun2005/realtime-copilot/pull/67 | feature/v2.2-phase2-ocr-vision | 4/4 SUCCESS |
 | PR4 #68 | 语音与截图双模式任务隔离 | https://github.com/hukun2005/realtime-copilot/pull/68 | feature/v2.2-phase3-programming-answer | 4/4 SUCCESS |
 | PR5 #69 | 悬浮窗双模式 UI/UX 升级 | https://github.com/hukun2005/realtime-copilot/pull/69 | feature/v2.2-phase4-dual-mode | 4/4 SUCCESS |
-| PR6 #70 | 性能、隐私、端到端测试与文档收尾 | https://github.com/hukun2005/realtime-copilot/pull/70 | feature/v2.2-phase5-overlay-ui | 见本节末尾记录 |
+| PR6 #70 | 性能、隐私、端到端测试与文档收尾 | https://github.com/hukun2005/realtime-copilot/pull/70 | feature/v2.2-phase5-overlay-ui | 4/4 SUCCESS |
 
 CI 作业名：`Python (core + protocol)`、`.NET (audio-capture)`、`Node (protocol + desktop)`、`Windows end-to-end (core + audio-capture)`。
 
-- PR #65–#69：4 项全部 SUCCESS（`gh pr view --json statusCheckRollup` 于 2026-12-28 核实）。
-- PR #70：创建后复核时 Python / .NET / Node 为 SUCCESS，Windows end-to-end 仍在运行；最终状态请以 GitHub PR 页面为准（未把进行中项写作通过）。
+- PR #65–#70：4 项全部 SUCCESS（`gh pr view --json statusCheckRollup` 于 2026-12-28 核实；PR #70 在代码提交 0f90a5b 上 Python / .NET / Node / Windows E2E 均 SUCCESS）。
 
 ## 2. 各 PR 实现内容
 
