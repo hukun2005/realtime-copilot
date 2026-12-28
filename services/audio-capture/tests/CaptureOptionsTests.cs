@@ -43,4 +43,24 @@ public sealed class CaptureOptionsTests
 
         Assert.False(options.Enabled);
     }
+
+    [Fact]
+    public void Parse_ReadsProcessLoopbackOptions()
+    {
+        var options = CaptureOptions.Parse(["--capture-process=4321", "--exclude-process-tree"]);
+
+        Assert.True(options.Enabled);
+        Assert.Equal(4321, options.ProcessId);
+        Assert.False(options.IncludeProcessTree);
+        Assert.False(options.Loopback);
+    }
+
+    [Theory]
+    [InlineData("--capture-process=0")]
+    [InlineData("--capture-process=abc")]
+    [InlineData("--capture-process=")]
+    public void Parse_RejectsInvalidProcessId(string argument)
+    {
+        Assert.Throws<ConfigurationException>(() => CaptureOptions.Parse([argument]));
+    }
 }

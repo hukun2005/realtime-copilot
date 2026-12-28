@@ -263,6 +263,138 @@
               ]
             }
           }
+        },
+        "captureSource": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AudioCaptureSourceMetadata"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fallback": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AudioCaptureFallback"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "AudioCaptureSourceMetadata": {
+      "title": "AudioCaptureSourceMetadata",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceId",
+        "sourceType",
+        "captureMode",
+        "timestamp",
+        "status"
+      ],
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": [
+            "system_loopback",
+            "process_loopback",
+            "browser_level",
+            "microphone"
+          ]
+        },
+        "captureMode": {
+          "type": "string",
+          "enum": [
+            "system_loopback",
+            "process_loopback",
+            "microphone"
+          ]
+        },
+        "processId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "processName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
+        },
+        "deviceId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
+        },
+        "deviceName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
+        },
+        "timestamp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "AudioCaptureFallback": {
+      "title": "AudioCaptureFallback",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "used",
+        "fromMode",
+        "toMode",
+        "reason",
+        "code"
+      ],
+      "properties": {
+        "used": {
+          "type": "boolean"
+        },
+        "fromMode": {
+          "type": "string",
+          "enum": [
+            "loopback",
+            "process",
+            "mic"
+          ]
+        },
+        "toMode": {
+          "type": "string",
+          "enum": [
+            "loopback",
+            "process",
+            "mic"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 64
         }
       }
     },
@@ -284,6 +416,23 @@
             "null"
           ],
           "minimum": 1
+        },
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "loopback",
+            "process",
+            null
+          ]
+        },
+        "includeProcessTree": {
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       }
     },
@@ -321,6 +470,12 @@
         },
         "mic": {
           "$ref": "#/$defs/MicOptions"
+        },
+        "allowFallback": {
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       }
     },

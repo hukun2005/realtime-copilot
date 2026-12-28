@@ -210,6 +210,8 @@ export interface AudioStatusPayload {
     loopback?: AudioSourceStats | null
     mic?: AudioSourceStats | null
   }
+  captureSource?: AudioCaptureSourceMetadata | null
+  fallback?: AudioCaptureFallback | null
 }
 export interface AudioSourceStats {
   framesReceived: number
@@ -227,6 +229,24 @@ export interface AudioSourceStats {
   recoveryAttempts?: number
   errorCode?: ErrorCode | null
 }
+export interface AudioCaptureSourceMetadata {
+  sourceId: string
+  sourceType: 'system_loopback' | 'process_loopback' | 'browser_level' | 'microphone'
+  captureMode: 'system_loopback' | 'process_loopback' | 'microphone'
+  processId?: number | null
+  processName?: string | null
+  deviceId?: string | null
+  deviceName?: string | null
+  timestamp: number
+  status: string
+}
+export interface AudioCaptureFallback {
+  used: boolean
+  fromMode: 'loopback' | 'process' | 'mic'
+  toMode: 'loopback' | 'process' | 'mic'
+  reason: string
+  code: string
+}
 export interface CaptureStartEvent {
   v: 1
   type: 'capture.start'
@@ -238,10 +258,13 @@ export interface CaptureStartEvent {
 export interface CaptureStartPayload {
   loopback: LoopbackOptions
   mic: MicOptions
+  allowFallback?: boolean | null
 }
 export interface LoopbackOptions {
   deviceId?: string | null
   processId?: number | null
+  mode?: 'loopback' | 'process' | null
+  includeProcessTree?: boolean | null
 }
 export interface MicOptions {
   enabled: boolean

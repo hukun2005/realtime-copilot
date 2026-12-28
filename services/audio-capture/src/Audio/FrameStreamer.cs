@@ -117,6 +117,12 @@ public sealed class FrameStreamer : IAsyncDisposable
         {
             _started.TrySetCanceled(token);
         }
+        catch (Exception exception)
+        {
+            // 让控制面立即拿到启动/运行失败，而不是等待 Started 超时。
+            _started.TrySetException(exception);
+            throw;
+        }
         finally
         {
             await StopAsync().ConfigureAwait(false);

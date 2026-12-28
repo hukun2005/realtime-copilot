@@ -160,6 +160,42 @@ class HeartbeatPayload(BaseModel):
     nonce: Annotated[str | None, Field(max_length=64, min_length=1)] = None
 
 
+class AudioCaptureSourceMetadata(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    source_id: Annotated[str, Field(alias='sourceId', max_length=128)]
+    source_type: Annotated[
+        Literal['system_loopback', 'process_loopback', 'browser_level', 'microphone'],
+        Field(alias='sourceType'),
+    ]
+    capture_mode: Annotated[
+        Literal['system_loopback', 'process_loopback', 'microphone'],
+        Field(alias='captureMode'),
+    ]
+    process_id: Annotated[int | None, Field(alias='processId', ge=1)] = None
+    process_name: Annotated[str | None, Field(alias='processName', max_length=256)] = (
+        None
+    )
+    device_id: Annotated[str | None, Field(alias='deviceId', max_length=256)] = None
+    device_name: Annotated[str | None, Field(alias='deviceName', max_length=256)] = None
+    timestamp: Annotated[int, Field(ge=0)]
+    status: Annotated[str, Field(max_length=64)]
+
+
+class AudioCaptureFallback(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    used: bool
+    from_mode: Annotated[Literal['loopback', 'process', 'mic'], Field(alias='fromMode')]
+    to_mode: Annotated[Literal['loopback', 'process', 'mic'], Field(alias='toMode')]
+    reason: Annotated[str, Field(max_length=500)]
+    code: Annotated[str, Field(max_length=64)]
+
+
 class LoopbackOptions(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -167,6 +203,10 @@ class LoopbackOptions(BaseModel):
     )
     device_id: Annotated[str | None, Field(alias='deviceId', max_length=256)] = None
     process_id: Annotated[int | None, Field(alias='processId', ge=1)] = None
+    mode: Literal['loopback', 'process'] | None = None
+    include_process_tree: Annotated[bool | None, Field(alias='includeProcessTree')] = (
+        None
+    )
 
 
 class MicOptions(BaseModel):
@@ -185,6 +225,7 @@ class CaptureStartPayload(BaseModel):
     )
     loopback: LoopbackOptions
     mic: MicOptions
+    allow_fallback: Annotated[bool | None, Field(alias='allowFallback')] = None
 
 
 class CaptureStopPayload(BaseModel):
@@ -1108,6 +1149,10 @@ class AudioStatusPayload(BaseModel):
     error: Annotated[str | None, Field(max_length=500)] = None
     error_code: Annotated[str | None, Field(alias='errorCode', max_length=64)] = None
     sources: Sources | None = None
+    capture_source: Annotated[
+        AudioCaptureSourceMetadata | None, Field(alias='captureSource')
+    ] = None
+    fallback: AudioCaptureFallback | None = None
 
 
 class AudioStatusEvent(BaseModel):
