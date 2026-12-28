@@ -27,6 +27,8 @@ describe('preload IPC whitelist (V2.2)', () => {
     expect(preloadChannels).toContain('copilot:screenshot-followup')
     expect(preloadChannels).toContain('copilot:screenshot-regenerate')
     expect(preloadChannels).toContain('copilot:screenshot-latency')
+    expect(preloadChannels).toContain('copilot:screenshot-reanalyze')
+    expect(preloadChannels).toContain('copilot:screenshot-forget')
   })
 
   it('main process handlers only use whitelisted invoke channels', () => {
@@ -37,6 +39,8 @@ describe('preload IPC whitelist (V2.2)', () => {
     }
     expect(handlers).toContain('copilot:screenshot-capture')
     expect(handlers).toContain('copilot:screenshot-region-submit')
+    expect(handlers).toContain('copilot:screenshot-reanalyze')
+    expect(handlers).toContain('copilot:screenshot-forget')
   })
 
   it('does not expose generic send/invoke and keeps ipcRenderer behind helpers', () => {

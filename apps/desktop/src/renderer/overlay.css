@@ -246,3 +246,386 @@ button.primary {
   color: var(--warn);
   font-size: 0.82em;
 }
+
+/* ------------------------------ V2.2 PR5：双模式与截图问答 ------------------------------ */
+
+button.danger {
+  color: #ffb3b3;
+  border-color: rgba(239, 95, 95, 0.4);
+}
+
+button.danger:hover:not(:disabled) {
+  border-color: rgba(239, 95, 95, 0.8);
+}
+
+.mode-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.mode-tabs button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 4px 8px;
+}
+
+.mode-tabs button.active {
+  color: var(--text);
+  background: rgba(110, 168, 254, 0.16);
+  border-color: rgba(110, 168, 254, 0.45);
+}
+
+.mode-tabs .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.screenshot-top,
+.screenshot-actions,
+.recognition-card,
+.screenshot-answer-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.screenshot-top {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.screenshot-head {
+  align-items: center;
+}
+
+.screenshot-capture-row .muted {
+  margin-right: 2px;
+}
+
+.screenshot-history {
+  flex: 0 0 auto;
+  max-height: 32%;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.history-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 4px 6px;
+  font-size: 0.84em;
+  color: var(--muted);
+}
+
+.history-card.active {
+  color: var(--text);
+  border-color: rgba(110, 168, 254, 0.6);
+}
+
+.history-state {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.history-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-time {
+  flex: 0 0 auto;
+  font-size: 0.9em;
+}
+
+.screenshot-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 2px;
+}
+
+.screenshot-empty {
+  margin: auto;
+  padding: 18px 10px;
+  text-align: center;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.screenshot-empty strong {
+  color: var(--accent);
+}
+
+.screenshot-preview-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.screenshot-preview {
+  max-width: 42%;
+  max-height: 120px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #0b0c0f;
+}
+
+.preview-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  word-break: break-all;
+}
+
+.recognition-card,
+.screenshot-answer-card {
+  flex: 0 0 auto;
+}
+
+.recognition-card .question-text {
+  margin-bottom: 4px;
+}
+
+.recognition-group {
+  margin-top: 5px;
+}
+
+.recognition-group ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  line-height: 1.45;
+}
+
+.group-title {
+  font-size: 0.82em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.recognition-dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  margin: 5px 0 0;
+  font-size: 0.9em;
+}
+
+.recognition-dl dt {
+  color: var(--muted);
+}
+
+.recognition-dl dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.recognition-example {
+  margin: 2px 0 0;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.88em;
+}
+
+.recognition-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 5px;
+  font-size: 0.88em;
+}
+
+.recognition-table caption {
+  text-align: left;
+  color: var(--muted);
+  padding-bottom: 2px;
+}
+
+.recognition-table th,
+.recognition-table td {
+  border: 1px solid var(--border);
+  padding: 3px 5px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.recognition-table th {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.answer-section {
+  margin-top: 8px;
+}
+
+.answer-section:first-child {
+  margin-top: 0;
+}
+
+.answer-section-title {
+  margin: 0 0 4px;
+  font-size: 0.95em;
+  color: var(--accent);
+  letter-spacing: 0.02em;
+}
+
+.answer-paragraph {
+  margin: 0 0 5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.55;
+}
+
+.code-card {
+  margin: 5px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0d1015;
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8em;
+  color: var(--muted);
+}
+
+.code-body {
+  margin: 0;
+  padding: 7px 8px;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre;
+  word-break: normal;
+  tab-size: 2;
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+  font-size: 0.9em;
+  line-height: 1.5;
+}
+
+.tok-comment {
+  color: #7f8c98;
+  font-style: italic;
+}
+
+.tok-string {
+  color: #9ad48a;
+}
+
+.tok-number {
+  color: #e5c07b;
+}
+
+.tok-keyword {
+  color: #c792ea;
+}
+
+.screenshot-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.follow-up-form {
+  display: flex;
+  gap: 4px;
+}
+
+.follow-up-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: #15181e;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.follow-up-input:focus {
+  outline: none;
+  border-color: rgba(110, 168, 254, 0.7);
+}
+
+.screenshot-toolbar {
+  justify-content: flex-start;
+}
+
+.style-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.style-toggle button {
+  border: none;
+  border-radius: 0;
+  padding: 3px 8px;
+  font-size: 0.86em;
+  color: var(--muted);
+  background: transparent;
+}
+
+.style-toggle button + button {
+  border-left: 1px solid var(--border);
+}
+
+.style-toggle button.active {
+  color: var(--text);
+  background: rgba(110, 168, 254, 0.2);
+}
+
+@media (max-width: 420px) {
+  .screenshot-toolbar {
+    gap: 3px;
+  }
+  .screenshot-toolbar button {
+    font-size: 0.8em;
+    padding: 3px 6px;
+  }
+}

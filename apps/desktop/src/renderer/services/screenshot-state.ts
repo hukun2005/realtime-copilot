@@ -207,6 +207,13 @@ export class ScreenshotOverlayState {
     }
   }
 
+  /** 选择历史中的某条截图任务作为当前展示（不改变任务状态）。 */
+  select(requestId: string): boolean {
+    if (!this.views.has(requestId)) return false
+    this.currentId = requestId
+    return true
+  }
+
   /** 清除当前截图展示（保留其他历史任务）。 */
   clearCurrent(): void {
     if (!this.currentId) return
