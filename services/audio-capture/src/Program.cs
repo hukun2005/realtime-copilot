@@ -37,6 +37,16 @@ internal static class Program
             return 0;
         }
 
+        if (args.Contains("--scan-audio"))
+        {
+            var snapshot = Capture.AudioDiscovery.Scan();
+            Console.Out.WriteLine(JsonSerializer.Serialize(snapshot, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            }));
+            return 0;
+        }
+
         if (args.Contains("--list-devices"))
         {
             var devices = Capture.DeviceCatalog.List();

@@ -61,6 +61,102 @@ public static class DeviceCatalog
         }
     }
 
+    /// <summary>
+    /// 枚举全部端点（含禁用/未插入/已拔出），返回统一设备模型：
+    /// 默认播放/录音标记、设备状态、可用性与混音格式。
+    /// </summary>
+    public static IReadOnlyList<AudioDeviceDescriptor> DiscoverDevices()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return [];
+        }
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            var devices = new List<AudioDeviceDescriptor>();
+            foreach (var flow in new[] { DataFlow.Render, DataFlow.Capture })
+            {
+                var defaultId = SafeDefaultId(enumerator, flow);
+                var direction = flow == DataFlow.Render ? "playback" : "recording";
+                var type = flow == DataFlow.Render ? "speaker" : "microphone";
+                foreach (var device in enumerator.EnumerateAudioEndPoints(flow, DeviceState.All))
+                {
+                    try
+                    {
+                        var state = MapState(device.State);
+                        var formats = state == "active" ? ReadFormats(device) : [];
+                        devices.Add(new AudioDeviceDescriptor(
+                            device.ID,
+                            device.FriendlyName,
+                            type,
+                            direction,
+                            state,
+                            string.Equals(device.ID, defaultId, StringComparison.Ordinal),
+                            state == "active",
+                            formats,
+                            now));
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        // 单个端点异常不应中断整体发现。
+                    }
+                    finally
+                    {
+                        device.Dispose();
+                    }
+                }
+            }
+
+            return devices;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>把 NAudio 设备状态映射为稳定字符串。</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static string MapState(DeviceState state) => state switch
+    {
+        DeviceState.Active => "active",
+        DeviceState.Disabled => "disabled",
+        DeviceState.NotPresent => "not_present",
+        DeviceState.Unplugged => "unplugged",
+        _ => "unknown",
+    };
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static string? SafeDefaultId(MMDeviceEnumerator enumerator, DataFlow flow)
+    {
+        try
+        {
+            return enumerator.GetDefaultAudioEndpoint(flow, Role.Multimedia).ID;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static IReadOnlyList<AudioFormatInfo> ReadFormats(NAudio.CoreAudioApi.MMDevice device)
+    {
+        try
+        {
+            using var client = device.CreateAudioClient();
+            var format = client.MixFormat;
+            return [new AudioFormatInfo(format.SampleRate, format.Channels, format.BitsPerSample)];
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return [];
+        }
+    }
+
     /// <summary>列出当前活动端点。</summary>
     /// <returns>设备列表；非 Windows 平台或枚举失败时返回空列表。</returns>
     public static IReadOnlyList<AudioDeviceInfo> List()
