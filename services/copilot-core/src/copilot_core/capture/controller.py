@@ -794,6 +794,10 @@ class CaptureController:
                 if isinstance(target, str) and target:
                     data["targetSourceId"] = target
             if data != session.fallback:
+                # 运行中首次切换来源（进程级回退到系统回环）时重置帧基线，
+                # 避免把回退前的帧误显示为回退后已收到有效音频数据。
+                if data.get("used") and not (session.fallback or {}).get("used"):
+                    session.frames_baseline = self._frames_total()
                 session.fallback = data
                 changed = True
         return changed

@@ -244,7 +244,8 @@ async def test_capturing_fallback_update_emits_status_and_records_history(
 ) -> None:
     discovery = FakeDiscovery(snapshot(tencent_active()))
     manager = AudioSourceManager(discovery)
-    harness = Harness(monkeypatch, source_manager=manager)
+    audio = {"frames": 0}
+    harness = Harness(monkeypatch, source_manager=manager, audio_stats=lambda: dict(audio))
     connection = FakeConnection()
     await harness.controller.start(harness.start_event())
     await harness.controller.attach(connection)
@@ -252,6 +253,10 @@ async def test_capturing_fallback_update_emits_status_and_records_history(
     await harness.controller.handle_status(
         harness.status("capturing", mode="process", captureSource=tencent_source())
     )
+    audio["frames"] = 80
+    assert harness.controller.snapshot()["framesReceived"] == 80
+    assert harness.controller.snapshot()["dataReceived"] is True
+    audio["frames"] = 100
     events_before = len(harness.events)
 
     fallback = {
@@ -294,6 +299,13 @@ async def test_capturing_fallback_update_emits_status_and_records_history(
     assert state["captureSource"]["sourceId"] == "device:speaker-a"
     assert state["fallback"]["code"] == "process_exited"
     assert state["fallback"]["targetSourceId"] == "tencent:4321"
+    # 回退后重置帧基线：回退前的帧不能冒充新回环已收到有效音频。
+    assert state["framesReceived"] == 0
+    assert state["dataReceived"] is False
+    audio["frames"] = 115
+    state_after_frames = harness.controller.snapshot()
+    assert state_after_frames["framesReceived"] == 15
+    assert state_after_frames["dataReceived"] is True
 
     decorated = manager.status(state, {})
     assert decorated["tencentMeeting"]["state"] == "FAILED"

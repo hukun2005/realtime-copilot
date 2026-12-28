@@ -364,7 +364,7 @@ async function switchAudioCaptureMode(): Promise<void> {
       mic: { enabled: micEnabled.value },
     })
     applyAudioSources(next, true)
-    audioNotice.value = '已按当前策略切换采集'
+    audioNotice.value = '已按当前策略发起切换，正在启动采集并等待有效音频帧'
     void refreshAudioStatus()
   } catch (cause) {
     audioSourcesError.value = errorMessageFromUnknown(cause)

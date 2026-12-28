@@ -69,7 +69,7 @@ Core AudioHub / VAD / ASR / AnswerRuntime             Electron UI 音频来源�
 ## 4. 进程级音频采集与 Windows 兼容性
 
 - 实现位置：`services/audio-capture/src/Capture/WasapiCaptureSource.cs` 中 `ProcessLoopbackCaptureSource`，使用 naudio 3.3 `WasapiRecorderBuilder.WithProcessLoopback(pid, ProcessLoopbackMode.IncludeTargetProcessTree/ExcludeTargetProcessTree)` 并通过 **`await builder.BuildAsync()`** 异步激活 `ActivateAudioInterfaceAsync`；复用现有重采样/单声道/PCM16/20ms 分帧/FrameStreamer，不重复造转换链路。
-- 目标进程退出监控：500ms 轮询 + 启动时间校验防 PID 复用；目标退出时 `ReportFailure("process_exited")`；`CaptureControl` 在 `allowFallback=true` 且此前未回退时自动释放进程级会话并启动系统回环，`audio.status` 上报 `fallback{fromMode=process,toMode=loopback,reason,code}`；Core 补 `targetSourceId` 用于腾讯会议失败展示；回退本身失败则上报 `fallback_failed`，不伪装成功。
+- 目标进程退出监控：500ms 轮询 + 启动时间校验防 PID 复用；目标退出时 `ReportFailure("process_exited")`；`CaptureControl` 在 `allowFallback=true` 且此前未回退时自动释放进程级会话并启动系统回环，`audio.status` 上报 `fallback{fromMode=process,toMode=loopback,reason,code}`；Core 补 `targetSourceId` 用于腾讯会议失败展示，并在首次运行中回退时**重置帧基线**（回退前的帧不冒充新回环已收到有效音频，`dataReceived` 仅在回退后收到新帧才为 true）；回退本身失败则上报 `fallback_failed`，不伪装成功。
 - 输出质量与系统回环一致：PCM16、16kHz、Mono、20ms 帧、连续 sequence、毫秒时间戳、帧级电平、来源标识；帧头 `source` 仍为 `0`（loopback），采集模式由 `captureSource.captureMode` 区分。
 - **兼容性判断**：
   - Microsoft `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK` 最小客户端为 Windows 10 Build **20348**（Windows Server 2022 / Windows 11 同代及以上）；`ProcessLoopbackProbe.DetectSupport()` 以 `Environment.OSVersion.Version.Build >= 20348` 且 API 探测可用判断；不满足时返回 `supported=false`、`reason=windows_build_too_old`（或 API 不可用原因）。
