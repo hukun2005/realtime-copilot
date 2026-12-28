@@ -4,7 +4,7 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 
 ## 当前状态
 
-**Phase 1、Phase 2-A（音频协议）、Phase 2-B（WASAPI 采集）、Phase 2-C（采集控制面与安全）、P2-C.1 / P2-C.2（控制面加固）、P3 流式 ASR 运行时、P4 问题检测、P5 回答运行时（RAG → SSE → 答案事件）、V2.0/V2.1/V2.1.1 全部能力已完成并合并到 `main` 并有自动化测试；V2.1.2 质量治理（Provisional 生命周期、Final 撤销、T0–T7 精确计时、文档同步）在分支 `fix/v2.1.2-provisional-lifecycle-latency` 待审查，未合并。** 功能完成度统一以 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 为准，V2.0 审计与分阶段计划见 [docs/AUDIT_V2.md](docs/AUDIT_V2.md)。
+**Phase 1、Phase 2-A（音频协议）、Phase 2-B（WASAPI 采集）、Phase 2-C（采集控制面与安全）、P2-C.1 / P2-C.2（控制面加固）、P3 流式 ASR 运行时、P4 问题检测、P5 回答运行时（RAG → SSE → 答案事件）、V2.0 / V2.1 / V2.1.1 / V2.1.2 全部能力已完成并合并到 `main` 并有自动化测试。V2.2（快捷截图问答、OCR + 可配置 Vision、编程题六段式回答、语音/截图双模式任务隔离、悬浮窗双模式升级、性能与隐私治理）PR #65–#70 在分支链上按 PR1→PR6 拆分，尚未合并，未经授权不合并 PR、不发布安装包。** 功能完成度统一以 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 为准，V2.0 审计与分阶段计划见 [docs/AUDIT_V2.md](docs/AUDIT_V2.md)。
 
 当前是可运行、可编译、可测试的跨语言工程：
 
@@ -51,6 +51,12 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 | 桌面悬浮窗（四区布局/快捷键/内容保护/历史/草稿撤销） | **TESTED（逻辑）**；Electron 实机与会议软件共享兼容性 **BLOCKED** |
 | Partial 提前草稿（V2.1.1，默认关闭 `RTC_PARTIAL_ANSWER`） | **TESTED（Mock）**：同 Segment 单次请求/受控重试、Final 确认复用/替换/撤销（含已完成草稿）、草稿指标；真实 ASR 延迟收益 **BLOCKED** |
 | 端到端延迟追踪 T0–T7（V2.1.2） | **TESTED（Mock/FakeProvider）**：T0 优先真实最后有效语音帧（否则标记 `estimated`）、T6 仅首个可读 delta、T7 在 nextTick+rAF 且 DOM 可见后记录；真实 DeepSeek/ASR/Electron 延迟 **BLOCKED** |
+| 快捷截图与截图运行时（V2.2 PR1/PR4） | **TESTED（逻辑/注入 Provider）**：默认 `Ctrl+Shift+Q`，全屏/当前显示器/框选，多显示器与 DPI 坐标映射，独立 `ScreenshotRuntime` 状态机、requestId 幂等、并发上限、单任务取消、超时、受控重试、追问/重新分析/重新生成；真实 Windows Electron 实机截图与多屏 DPI **BLOCKED** |
+| 截图 OCR + 可配置 Vision（V2.2 PR2） | **TESTED（FakeProvider）**：本地 RapidOCR 优先（中英文/代码/公式/表格识别编排），OCR 不足/失败时在用户显式启用远程 Vision 后补充并互相降级；未安装 RapidOCR 返回 `ocr_not_configured`；真实 OCR 精度与真实 Vision API **BLOCKED** |
+| 编程题专项回答（V2.2 PR3） | **TESTED（FakeStream）**：六段式（题目理解/解题思路/完整代码/复杂度分析/测试用例/代码解释），支持 Python/Java/C++/JavaScript/TypeScript/Go/C#/SQL，题目指定语言优先于用户偏好，追问隔离截图上下文并防 Prompt Injection；真实 DeepSeek 生成效果 **BLOCKED** |
+| 语音/截图双模式隔离（V2.2 PR4） | **TESTED（注入 Provider）**：保留现有 `AnswerRuntime`，新增独立 `ScreenshotRuntime` 与 `screenshot.*` 协议事件；独立 requestId/状态/取消/上下文，语音与截图并发互不覆盖；共享简历与知识库但分别注入；新增并发与交叉取消测试 |
+| 悬浮窗双模式 UI/UX（V2.2 PR5） | **TESTED（格式化/状态/IPC 白名单/构建）**：基于既有 `Overlay.vue` 增加语音/截图模式入口，截图顶部状态、中部识别与六段回答、底部追问/重新分析/重新生成/简洁详细/清除/历史，代码高亮/复制/滚动/长代码；真实 Electron 实机视觉、滚动、剪贴板与多显示器 DPI **BLOCKED** |
+| 截图隐私与性能治理（V2.2 PR6） | **TESTED（本地注入）**：截图仅存临时目录并定期清理过期文件；支持主动保存、清除当前、清空历史；日志不记图片原始内容/API Key；T0–T7 截图链路指标与加速长稳 150 轮有界；**30 分钟真实截图长稳未执行**，真实 API 与 Windows 实机验收 **BLOCKED** |
 
 性能目标（问题识别至首 Token P50 < 1s / P95 < 2s）尚未在真实环境测量；现有延迟数据仅为 ASR Segment 级合成 TTS 测量与本地 FakeProvider/Mock 基线，详见 [TEST_PLAN.md](TEST_PLAN.md) 与 [docs/PERFORMANCE.md](docs/PERFORMANCE.md)。
 
@@ -127,6 +133,33 @@ dotnet services/audio-capture/bin/Release/net10.0/audio-capture.dll --list-devic
 ```
 
 Core 的配置来自 `%LOCALAPPDATA%\RealTimeCopilot\config.toml`，可用 `RTC_*` 环境变量覆盖（例如 `RTC_SERVER_PORT`、`RTC_LOG_LEVEL`、`RTC_DATA_DIR`）。非法配置会让进程以退出码 2 结束。
+
+### V2.2 截图问答本地配置与隐私规则
+
+```powershell
+# OCR：默认 rapidocr（本地处理，需安装 rapidocr_onnxruntime 或 rapidocr；disabled/none 可关闭）
+$env:RTC_OCR_PROVIDER = "rapidocr"
+# 编程题默认语言偏好（题目明确指定语言时以题目为准）
+$env:RTC_SCREENSHOT_LANGUAGE_PREFERENCE = "python"   # python/java/cpp/javascript/typescript/go/csharp/sql
+# 回答详细程度：detailed（默认）或 concise
+$env:RTC_SCREENSHOT_STYLE = "detailed"
+# 截图运行时资源上限（默认并发 3、任务表 50、单任务超时 120s、可重试识别错误重试 1 次）
+$env:RTC_SCREENSHOT_MAX_CONCURRENT = "3"
+$env:RTC_SCREENSHOT_MAX_TASKS = "50"
+$env:RTC_SCREENSHOT_TIMEOUT_SECONDS = "120"
+$env:RTC_SCREENSHOT_MAX_RETRIES = "1"
+
+# Vision 默认关闭。只有显式开启并配置兼容图像理解服务后，低置信度/OCR 失败才会把图片发送到该服务。
+$env:RTC_VISION_ENABLED = "true"
+$env:RTC_VISION_BASE_URL = "https://your-vision-endpoint/v1"
+$env:RTC_VISION_MODEL = "gpt-4o-mini"
+$env:RTC_VISION_API_KEY = "..."   # 也可用 RTC_VISION_API_KEY_ENV 指定其他环境变量名
+# 回答生成仍需 DEEPSEEK_API_KEY（仅环境变量注入，禁止写入源码/日志/GitHub）
+```
+
+- 截图默认保存在 `%TEMP%\realtime-copilot\screenshots`（启动时与每小时清理过期临时截图；清除当前/清空历史也会清理），不上传到无关服务；主动「保存截图」由系统保存对话框选择目标位置。
+- 截图图片不写入 Core 数据库与日志；`GET /api/screenshot/config` 只返回是否配置 Key（`apiKeyConfigured`），不返回 Key 值；Vision base URL 在日志/描述中脱敏。
+- `setContentProtection` 仅作为符合系统与会议软件规则的隐私选项，不宣传为绝对不可检测；本工具不提供绕过监考、规避会议检测或隐瞒被禁止 AI 使用的功能。
 
 ## 测试
 

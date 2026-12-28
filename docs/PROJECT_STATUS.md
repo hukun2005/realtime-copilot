@@ -1,6 +1,6 @@
 # RealTime Copilot 项目状态（唯一事实入口）
 
-> 更新：2026-12-27（V2.0 全部能力、V2.1 PR #55–#62、V2.1.1 PR #63 均已合并到 `main`；**V2.1.2 合并后质量治理在分支 `fix/v2.1.2-provisional-lifecycle-latency` 待审查，未合并**）。
+> 更新：2026-12-28（V2.0 全部能力、V2.1 PR #55–#62、V2.1.1 PR #63、V2.1.2 PR #64 均已合并到 `main`，main 基线 `6dfa8c9`；**V2.2 截图问答 PR #65–#70 在分支链上按 PR1→PR6 拆分，待审查，未经授权不合并、不发布安装包**）。
 > 本文件是功能完成度的统一入口；README / TEST_PLAN / IMPLEMENTATION_PLAN 中的状态以本文件为准。
 > 配套文档：[AUDIT_V2.md](AUDIT_V2.md)（审计，含 V2.1 缺陷清单）、[PERFORMANCE.md](PERFORMANCE.md)（性能/资源/评测/T0–T7 延迟规范）、[ACCEPTANCE_V2.md](ACCEPTANCE_V2.md)（Windows 实机验收清单）、[DELIVERY_V2_1.md](DELIVERY_V2_1.md)（V2.1 交付报告与 V2.1.2 治理摘要）。
 
@@ -17,17 +17,19 @@
 
 **IMPLEMENTED ≠ TESTED ≠ VERIFIED。** 没有真实环境证据的能力一律不得标 VERIFIED。
 
-## 2. 基线测试证据（2026-12-26，本机 Windows）
+## 2. 基线测试证据（2026-12-28，本机 Windows，V2.2 PR6 分支）
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| Python（协议 + Core） | `uv run pytest -q` | **720 passed, 3 skipped**（V2.1.2 分支，含 17 个新增 V2.1.2 用例） |
-| Python 静态检查 | `uv run ruff check .` | All checks passed |
-| C# 音频进程 | `dotnet test services/audio-capture/tests -c Release` | 91 passed |
-| 协议（TypeScript） | `pnpm -C packages/protocol build && pnpm -C packages/protocol test` | 35 passed（V2.1.2 新增可选 `draft` 字段并重新生成，生成产物无 diff） |
-| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | **68 passed**（10 文件，含 V2.1.2 T6/T7 与草稿撤销测试） |
-| 类型检查 / 桌面构建 | `pnpm -r --if-present run typecheck && pnpm -C apps/desktop build` | 通过 |
-| Windows 端到端（smoke/control） | `pwsh -NoProfile -File scripts/e2e-smoke.ps1 -Seconds 3` 等 | 见第 6.4 节（V2.1.2 复测记录） |
+| Python（Core） | `.venv\Scripts\python.exe -m pytest -q services/copilot-core/tests` | **755 passed, 3 skipped**（V2.2 新增 7 个截图测试文件共 **83** 个用例：Vision 9 / OCR 5 / Recognizer 21 / Programming 11 / Runtime 20 / API 11 / E2E 6） |
+| Python 静态检查 | `.venv\Scripts\python.exe -m ruff check services/copilot-core/src services/copilot-core/tests packages/protocol/python` | All checks passed |
+| C# 音频进程 | `dotnet test services/audio-capture/tests/AudioCapture.Tests.csproj -c Release --nologo` | 91 passed（V2.2 新增协议 fixtures 后复跑通过） |
+| 协议（TypeScript） | `pnpm -C packages/protocol test` | **42 passed**（新增 7 个 `screenshot.*` 事件与 fixtures，Schema → TS/Python 生成一致） |
+| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | **112 passed**（15 文件，V2.2 新增截图采集、状态、事件门控、格式化高亮、IPC 白名单测试） |
+| 类型检查 / 桌面构建 | `pnpm -C apps/desktop run typecheck && pnpm -C apps/desktop build` | 通过 |
+| Windows 端到端（smoke/control） | `pwsh -NoProfile -File scripts/e2e-smoke.ps1 -Seconds 3` 等 | V2.2 未改动音频链路；沿用第 6.4 节 V2.1.2 复测记录 |
+
+> 注：V2.2 的 Python 用例均使用 FakeOcr / FakeVision / 注入流式 Engine，**不代表真实 OCR/Vision/DeepSeek 效果**；真实环境项保持 BLOCKED（见第 7 节）。
 
 ## 3. 功能状态清单
 
@@ -136,9 +138,9 @@
 
 ## 6. V2.1 / V2.1.1 专项状态（已合并到 main）
 
-> V2.1 PR #55–#62 已按 PR1→PR8 顺序审查并合并到 `main`；V2.1.1（1 秒极速响应专项）PR #63 已合并到 `main`（基线 `73c0c3a`）。
-> V2.1.2 合并后质量治理在分支 `fix/v2.1.2-provisional-lifecycle-latency` 待审查（未合并），验证结果见第 6.4 节。
-> 当前分支基线：Python **720 passed / 3 skipped**，ruff All checks passed；桌面 **68 passed**（10 文件），typecheck/build 通过；协议 35 passed（V2.1.2 增加可选 `draft` 字段并重新生成）；C# 91 passed（未改动 C#）。
+> V2.1 PR #55–#62 已按 PR1→PR8 顺序审查并合并到 `main`；V2.1.1（1 秒极速响应专项）PR #63 已合并到 `main`（基线 `73c0c3a`）；V2.1.2 PR #64 已合并到 `main`（merge commit `6dfa8c9`）。
+> V2.1.2 验证结果见第 6.4 节；V2.1.2 基线：Python 720 passed / 3 skipped，桌面 68 passed，协议 35 passed，C# 91 passed。
+> V2.2 将基线更新为：Python **755 passed / 3 skipped**、桌面 **112 passed**、协议 **42 passed**、C# 91 passed（见第 2 节与第 7 节）。
 
 ### 6.1 V2.1 功能状态
 
@@ -161,7 +163,7 @@
 
 - V2.1 分阶段 PR #55–#62（PR1 缺陷复核与内存治理 → PR2 AI 回答真实性 → PR3 ASR 精度 → PR4 实时链路 → PR5 Electron 稳定性 → PR6 长时运行压力测试 → PR7 RAG 评测 → PR8 数据安全/文档/验收）已按顺序审查合并到 `main`（merge commit 保留历史，无强推）。
 - V2.1.1 PR #63（取消 Review 前置等待、极速首段、Partial 提前草稿默认关闭、VAD 可配置、RAG 提速、悬浮窗首段、T0–T7 埋点）已合并到 `main`；合并后验证：pytest 703 passed/3 skipped、ruff 通过、桌面 53 passed、协议 35 passed、C# 91 passed、CI 四项检查通过。
-- V2.1.2 分支 `fix/v2.1.2-provisional-lifecycle-latency` 的 PR 待审查，**未合并**；不发布安装包。
+- V2.1.2 PR #64 已合并到 `main`（merge commit `6dfa8c9`），main CI 4/4 通过；不发布安装包。
 
 ### 6.3 V2.1 文档统一说明
 - `README.md`、`IMPLEMENTATION_PLAN.md`、`TEST_PLAN.md`、`SECURITY.md`、`docs/PROJECT_STATUS.md`、`docs/AUDIT_V2.md`、`docs/PERFORMANCE.md`、`docs/ACCEPTANCE_V2.md` 已同步 V2.1/V2.1.1/V2.1.2；修正 `SECURITY.md` 中“API Key 由 safeStorage 持有”的不实描述（实际为环境变量，safeStorage NOT_STARTED）。
@@ -180,3 +182,46 @@
 | 自动化回归场景 A–E | TESTED（Mock/FakeProvider） | `test_fast_response_v211.py` | A 正常复用、B 否定撤销、C 实质变化替换、D 连续追问隔离、E 1000 Segment 有界 | 1000 Segment 后 controller states ≤16、closed ≤64、tracker samples ≤50、runtime trackedTasks/handles 有界、重复请求 0、旧答案覆盖 0 |
 | Windows E2E 复测（V2.1.2） | TESTED（本机 Windows） | `scripts/e2e-smoke.ps1`、`scripts/e2e-control.ps1` | `e2e-smoke.ps1 -Seconds 3` PASS；`e2e-control.ps1` PASS（282 帧、peak -10.5 dBFS、idle、无残留） | `e2e-audio.ps1` 60s 本轮未重跑（历史基线 PASS）；真实面试音频采集仍 BLOCKED |
 | 真实环境验收（真实 DeepSeek / ASR / 真人语音 / Electron 实机延迟与撤销 UI） | BLOCKED | — | — | 本机未配置真实 Key，未在 Electron 实机执行；不得将 Mock 数据写作真实面试成绩 |
+
+## 7. V2.2 截图问答与双模式（PR #65–#70，待审查未合并）
+
+> 基线：`feature/v2.2-phase1-screenshot` → `phase2` → `phase3` → `phase4` → `phase5` → `phase6` 顺序拆分；PR1–PR6 未经授权不合并、不发布安装包。协议新增 7 个 `screenshot.*` 事件并重新生成 TS/Python 模型；现有语音 `AnswerRuntime` 未重写。
+
+### 7.1 能力状态
+
+| 功能 | 状态 | 实现位置 | 测试 / 证据 | 备注 / 真实环境 |
+|---|---|---|---|---|
+| 全局截图快捷键 `Ctrl+Shift+Q`（可自定义/冲突检测/重新注册/退出注销） | TESTED（逻辑）；实机 BLOCKED | `apps/desktop/src/main/shortcut-registry.ts`、`overlay-settings.ts`、`main.ts` | `shortcut-registry.test.ts`、`overlay-settings.test.ts` | 不影响原有快捷键；Electron 实机与会议软件冲突需人工验收 |
+| 三种截图方式：全屏 / 当前显示器 / 手动框选 | TESTED（逻辑）；实机 BLOCKED | `apps/desktop/src/main/screenshot-capture.ts`、`main.ts`、`renderer/region.ts`、`region.html` | `screenshot-capture.test.ts`（14 用例） | 支持多显示器坐标转换、DPI/缩放、取消、超时、尺寸/文件大小与数量限制；实机多屏/缩放 BLOCKED |
+| 截图任务状态机 `idle→capturing→preprocessing→recognizing→answering→completed` 与异常态 | TESTED（注入） | `services/copilot-core/src/copilot_core/screenshot/runtime.py` | `test_screenshot_runtime_v22.py`（20 用例） | 独立 requestId 幂等、不覆盖旧任务、并发上限（默认 3）、单任务取消、超时、可重试识别错误受控重试（默认 1 次）、有界任务表（默认 50） |
+| 统一图片理解接口与结构化输出（12 必需字段 + source/uncertain/timings） | TESTED（FakeProvider） | `screenshot/models.py`、`ocr.py`、`vision.py`、`recognizer.py`、`factory.py` | `test_screenshot_ocr_v22.py`、`test_screenshot_vision_v22.py`、`test_screenshot_recognizer_v22.py` | 本地 OCR 优先；OCR 缺失/低置信/缺少结构时在 Vision 显式启用后补充；Vision 超时/失败时若 OCR 有内容则降级并标 uncertain/警告；不编造约束 |
+| 本地 OCR（RapidOCR 优先）与配置 | TESTED（FakeEngine）；真实 OCR BLOCKED | `screenshot/ocr.py`、`factory.py` | `test_screenshot_ocr_v22.py`、`test_screenshot_recognizer_v22.py` | 当前开发环境未安装 `rapidocr_onnxruntime`/`rapidocr` 时返回 `ocr_not_configured`；未在真实截图上评测中英文/公式/表格精度 |
+| 可替换 Vision Provider（OpenAI 兼容图像理解接口）与隐私 | TESTED（MockTransport/FakeVision）；真实 API BLOCKED | `screenshot/vision.py`、`factory.py` | `test_screenshot_vision_v22.py` | 默认关闭，仅 env 注入 Key；baseUrl 脱敏；多图 data URL；超时/401/403/402/404/429/5xx 映射；不假设 DeepSeek 多模态 |
+| 编程题专项回答（六段式、8 语言、复杂度、测试用例、追问/重新生成） | TESTED（FakeStream）；真实 DeepSeek BLOCKED | `screenshot/programming.py` | `test_screenshot_programming_v22.py`（11 用例）、`test_screenshot_e2e_v22.py` | 支持 Python/Java/C++/JavaScript/TypeScript/Go/C#/SQL；题目指定语言优先于 `RTC_SCREENSHOT_LANGUAGE_PREFERENCE`；防 Prompt Injection；有界上下文（主回答 12000 字符、最近 6 条追问） |
+| 语音/截图双模式任务隔离与共享服务 | TESTED（注入 Provider） | `answering/answer_runtime.py`（未重写）、`screenshot/runtime.py`、`screenshot/latency.py` | `test_screenshot_runtime_v22.py` 交叉取消/并发用例、`test_screenshot_e2e_v22.py` | 两套 requestId/状态/取消独立；事件分别为 `answer.*` 与 `screenshot.*`；共享简历/知识库/RAG 但不互相污染；`/api/latency/metrics` 分项记录 `screenshot.runtime` 与 `screenshot.latency` |
+| 协议事件与 fixtures | TESTED | `packages/protocol/schema/events.v1.json`、`src/index.ts`、`python/copilot_protocol/envelope.py`、生成产物、`fixtures/screenshot.*.json` | `protocol.spec.ts`、`test_protocol.py`（协议 42 passed） | `screenshot.started/state/recognition/delta/completed/cancelled/failed`；Schema 唯一事实源；非 answer 事件的 required 信封字段保持兼容，运行时事件携带 `requestId` |
+| Core 截图 API | TESTED（TestClient + 注入运行时） | `app.py` | `test_screenshot_api_v22.py`（11 用例） | `GET /api/screenshot/config`、`POST /api/screenshot/analyze`、`GET/DELETE /api/screenshot/history`、`POST /api/screenshot/{id}/cancel|follow-up|regenerate`、`GET /api/screenshot/{id}`、`POST /api/screenshot/latency/client`；全部要求 `X-Copilot-Token`；`/api/data/export` 增加 `screenshotHistory`，删除数据同时清理运行时/延迟样本 |
+| 桌面事件门控与桥接 | TESTED（纯逻辑/IPC 白名单） | `main/screenshot-events.ts`、`core-connection.ts`、`main.ts`、`preload/preload.ts`、`shared/bridge.ts`、`shared/ipc.ts` | `screenshot-events.test.ts`、`preload-whitelist.test.ts` | 有界 64 请求门控拒绝重复/乱序 delta 与终态后事件；独立 `copilot:screenshot-event` 转发；固定 IPC 通道白名单、无通用 send/invoke |
+| 悬浮窗双模式 UI/UX 升级 | TESTED（格式化/状态/构建）；Electron 实机 BLOCKED | `renderer/Overlay.vue`、`renderer/overlay.css`、`renderer/services/screenshot-state.ts`、`screenshot-format.ts` | `screenshot-format.test.ts`（8 用例）、`screenshot-state.test.ts`（8 用例）、桌面 112 passed | 基于既有 Overlay.vue；双模式入口、顶部状态/取消、中部识别结果与六段回答、底部追问/重新分析/重新生成/详细简洁/保存/清除/历史/清空历史；代码高亮、复制、长代码滚动；复用多显示器窗口恢复与字号设置 |
+| 性能 T0–T7（截图链路）与有界资源 | TESTED（FakeProvider 时钟注入）；真实延迟 BLOCKED | `screenshot/latency.py`、`runtime.py`、`Overlay.vue` | `test_screenshot_runtime_v22.py`、`test_screenshot_api_v22.py`、`test_screenshot_e2e_v22.py` | 记录 T0 触发、T1 采集完成、T2 预处理完成、T3 首次识别、T4 结构化问题、T5 模型首有效片段、T6 首段显示（桌面 rAF 后上报）、T7 完整答案；样本有界 200，仅存耗时/状态/provider/model，不含图片/题目/回答/密钥 |
+| 隐私与存储治理 | TESTED（逻辑）；实机 BLOCKED | `main.ts`、`screenshot-capture.ts`、`models.py`、`vision.py`、`runtime.py` | `screenshot-capture.test.ts`、`preload-whitelist.test.ts`、`test_screenshot_vision_v22.py`、`test_screenshot_api_v22.py` | 截图默认临时目录 `%TEMP%\realtime-copilot\screenshots`；启动与每小时清理过期临时截图；主动保存系统对话框；清除当前/清空历史清理 Core 历史、内存图片副本与临时文件；内存图片副本有界 8；Vision 远程上传默认关闭且需显式配置；`ScreenshotImage.data` 不参与 repr；日志/错误不暴露图片原始内容或 Key |
+| 端到端场景 A–H | TESTED（A–G 注入 Provider；H 为 150 轮加速长稳） | `test_screenshot_e2e_v22.py`、`test_screenshot_runtime_v22.py`、桌面格式化测试 | 6 个 E2E 用例 + 交叉取消/并发/长代码测试 | A 截图→OCR→回答；B OCR 失败→Vision 补充；C Vision 超时→降级为 uncertain OCR；D 连续快速截图互不覆盖（超并发返回 busy）；E 语音与截图并发完成；F 取消截图不影响语音（及反向）；G 长代码流式分片/解析/高亮；H 加速长稳任务表与延迟样本有界、无残留活动任务。**真实 30 分钟截图长稳未执行** |
+
+### 7.2 V2.2 真实环境未验证项（BLOCKED / 未执行）
+
+| 项目 | 状态 | 原因 / 需用户提供 |
+|---|---|---|
+| 真实 RapidOCR 截图中英文/代码/公式/表格识别精度 | BLOCKED | 需安装 `rapidocr_onnxruntime`（或 `rapidocr`）与真实截图样本；当前仅 FakeEngine 编排测试 |
+| 真实 Vision 兼容图像理解服务（复杂题图/架构图/流程图） | BLOCKED | 需用户提供兼容 OpenAI Chat Completions 图像输入的服务地址、模型名与 API Key（仅通过环境变量注入） |
+| 真实 DeepSeek 编程题流式问答质量与延迟 | BLOCKED | 需 `DEEPSEEK_API_KEY` 与网络；当前仅注入流式文本测试提示词构造、六段解析、错误处理与指标 |
+| Windows Electron 实机截图、多显示器/DPI、框选、快捷键冲突、剪贴板、滚动与保存对话框 | BLOCKED | 需 Windows 图形会话实机执行；当前自动化覆盖逻辑、状态机、IPC 白名单与构建 |
+| 30 分钟真实截图问答长稳（真实 OCR/Vision/DeepSeek） | 未执行（NOT_RUN） | 仅完成 150 轮加速有界测试；真实 30 分钟需配置 Key 与实机按 `docs/ACCEPTANCE_V2.md` V2.2 步骤单独执行并记录，不得写成 PASS |
+| 屏幕共享保护兼容性 | BLOCKED | `setContentProtection` 仅作为合规隐私能力，不保证不可检测；需在目标会议软件实机验证 |
+
+### 7.3 V2.2 本地配置与截图数据规则
+
+- 环境变量：`RTC_OCR_PROVIDER`（默认 `rapidocr`，`none/off/disabled` 关闭）、`RTC_SCREENSHOT_LANGUAGE_PREFERENCE`、`RTC_SCREENSHOT_STYLE`（`detailed`/`concise`）、`RTC_SCREENSHOT_MAX_CONCURRENT`（3）、`RTC_SCREENSHOT_MAX_TASKS`（50）、`RTC_SCREENSHOT_TIMEOUT_SECONDS`（120）、`RTC_SCREENSHOT_MAX_RETRIES`（1）、`RTC_VISION_ENABLED`（默认 `false`）、`RTC_VISION_BASE_URL`、`RTC_VISION_MODEL`（默认 `gpt-4o-mini`）、`RTC_VISION_PROVIDER`（默认 `openai_compatible`）、`RTC_VISION_API_KEY`（或 `RTC_VISION_API_KEY_ENV` 指定变量名）、`RTC_VISION_TIMEOUT_SECONDS`、`RTC_VISION_MAX_IMAGES`、`DEEPSEEK_API_KEY`。
+- API Key 仅环境变量读取，不写入源码、SQLite、日志或 GitHub；`GET /api/screenshot/config` 仅返回 `apiKeyConfigured` 等布尔信息，Vision base URL 脱敏；`/api/data/export` 不含密钥。
+- 截图数据：默认临时目录 `%TEMP%\realtime-copilot\screenshots`（权限由本地用户目录保障）；启动清理与每小时清理超过 `SCREENSHOT_TEMP_MAX_AGE_MS` 的临时文件；UI「保存截图」由系统对话框主动导出；「清除当前截图」取消活动任务并释放该任务内存副本；「清空历史」调用 `DELETE /api/screenshot/history` 并清空内存副本（≤8）与所有临时截图；退出时取消跟踪任务并释放内存副本。Core 不持久化截图原始字节与 base64；延迟样本不保存图片、题目、回答内容。
+- 不实现绕过监考、规避会议方检测或隐瞒被禁止 AI 使用的功能；`setContentProtection` 不宣传为绝对不可检测。
+- Windows 实机验收步骤（V2.2 追加）：1) 配置 `DEEPSEEK_API_KEY`，可选安装 RapidOCR 并配置 `RTC_VISION_*`；2) 启动 Core 与桌面端，确认 `Ctrl+Shift+Q` 触发框选、全屏、当前显示器三种截图并有即时反馈；3) 在多显示器不同缩放比例下验证坐标正确；4) 截图中文/英文/代码/公式/表格，核对识别结果与不确定提示；5) 验证编程题输出六段内容与 8 种语言，测试复制代码、长代码滚动、简洁/详细切换、追问、重新分析、重新生成、历史与清除；6) 截图问答进行时发起语音问答并交叉取消，确认互不覆盖；7) 检查 `%TEMP%\realtime-copilot\screenshots` 清理、保存对话框、日志不含图片/Key、`GET /api/screenshot/config` 不返回 Key；8) 记录 `GET /api/latency/metrics` 中 `screenshot` 数据并单独注明真实环境 `RTC_LATENCY_ENV`，连续运行 30 分钟观察内存/任务残留。

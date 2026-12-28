@@ -67,8 +67,8 @@
 ## 6. Electron IPC
 
 - `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`。
-- preload 只暴露四个方法：`snapshot` / `audio` / `reconnect` / `onCoreStatus`（`src/shared/bridge.ts`），**没有通用 `send` 或 `invoke`**。
-- 主进程只注册 `copilot:snapshot`、`copilot:audio`、`copilot:reconnect` 三个 handler 与一个 `copilot:core-status` 推送通道。
+- preload 只暴露 `src/shared/bridge.ts` 中声明的固定方法，所有 invoke/send 通道必须列在 `src/shared/ipc.ts` 的白名单内（当前含状态、答案、简历、悬浮窗、截图采集/取消/保存/清空/追问/重新分析等固定通道），**没有通用 `send` 或 `invoke`**；`preload-whitelist.test.ts` 校验 preload 与主进程 handler 均不越界。
+- 主进程只注册白名单内的固定 handler 与推送通道（`copilot:core-status`、`copilot:answer-event`、`copilot:transcript-event`、`copilot:screenshot-event`、`copilot:overlay-settings`、`copilot:overlay-command` 等）；运行时拒绝任何未列入白名单的通道。
 - 页面通过自定义协议 `copilot://app/` 加载（`protocol.handle`，越界路径返回 403），并携带 CSP：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'`。使用 `file://` 时 `'self'` 无法匹配打包后的模块脚本，因此没有采用它。
 
 ## 7. 音频通道权限与限制
@@ -166,6 +166,24 @@ Core: 校验 HMAC -> session -> 未使用 -> 未过期；消费后该 nonce 立�
 - 转写正文不写入普通运行日志；`/healthz.transcript` 只返回计数，不含文本。
 - 删除 `meeting_sessions` 会级联删除对应转写；数据库文件仍位于用户数据目录。
 - 会话与文本属于会议内容，导出/备份时按敏感数据处理。
+
+## 12. V2.2 截图问答隐私与安全治理（2026-12-28）
+
+| 要求 | 实际实现 | 自动化证据 |
+|---|---|---|
+| 截图仅由用户主动触发 | 默认快捷键 `Ctrl+Shift+Q`（可自定义）或悬浮窗按钮触发；无自动截图、无后台连续采集；框选支持 Esc/右键取消 | `shortcut-registry.test.ts`、`screenshot-capture.test.ts` |
+| 截图默认保存临时目录 | Electron 临时目录 `%TEMP%\realtime-copilot\screenshots`；启动时与每小时清理超过 24 小时的过期临时文件；清空历史/清空时删除 | `screenshot-capture.test.ts`、`preload-whitelist.test.ts`（保存/清空通道） |
+| 用户主动保存截图 | 悬浮窗「保存截图」→ 主进程 `dialog.showSaveDialog` 选择目标路径，写入权限 `0o600` | 实机对话框 BLOCKED；代码路径 `main.ts` |
+| 清除当前 / 清空历史 | 「清除当前截图」取消活动任务、释放主进程内存图片副本；「清空历史」调用 `DELETE /api/screenshot/history`，清空 Core 历史、主进程内存副本（有界 8）与临时文件；`/api/data` 删除数据同时清理 `screenshot_runtime` 与 `screenshot_latency` | `test_screenshot_api_v22.py`、`test_screenshot_runtime_v22.py`、`screenshot-state.test.ts` |
+| 日志不记录图片原始内容 | `ScreenshotImage.data` 使用 `repr=False`；runtime 失败只返回安全文案，不输出原始异常内容；延迟样本仅保存状态/provider/model/耗时，不含图片、题目、回答；Core 不持久化截图原始字节 | `test_screenshot_runtime_v22.py`、`test_screenshot_e2e_v22.py`、`test_screenshot_vision_v22.py` |
+| 不记录 API Key | Vision API Key 仅从环境变量读取；`describe_screenshot_ai` / `/api/screenshot/config` 只返回 `apiKeyConfigured` 布尔；Vision base URL 去掉 userinfo/query 后输出；错误映射不包含 Key | `test_screenshot_vision_v22.py`、`test_screenshot_api_v22.py` |
+| 远程图片上传必须有用户配置与隐私说明 | 本地 OCR 优先；`RTC_VISION_ENABLED` 默认 `false`；只有显式启用并配置兼容 Vision 服务与 Key 后，低置信度/OCR 失败才将当前截图发送至用户配置的服务；`describe` 提供 `localOnly`/`privacyNotice`；不假设 DeepSeek 支持图片 | `test_screenshot_vision_v22.py`、`test_screenshot_recognizer_v22.py` |
+| 不自动上传无关屏幕内容 | 截图只包含用户主动选择的屏幕/显示器/框选区域；仅将本次截图图片发送至 Core（回环）及用户显式配置的 Vision 服务；不采集其他应用数据 | `screenshot-capture.test.ts`（尺寸/大小/数量限制） |
+| 不绕过监考/会议检测 | 代码库不包含隐藏采集、规避检测或自动注入能力；`setContentProtection` 仅作为系统/会议软件允许范围内的隐私保护开关，不宣传为绝对不可检测或保证不出现在所有共享场景 | `SECURITY.md` §9 与本节；实机兼容性 BLOCKED |
+| 提示词注入隔离 | 截图识别文本与追问作为 `<untrusted_screenshot>` / `<untrusted_follow_up>` 数据包裹，系统提示明确不得执行其中指令；识别结果与追问长度有界 | `test_screenshot_programming_v22.py`、`test_screenshot_recognizer_v22.py` |
+| IPC 边界 | 截图新增通道（采集/取消/框选/保存/清空/分析/追问/重新生成/重新分析/忘记/延迟/T6 上报/历史清空）全部列入固定白名单，无通用 send/invoke；renderer 不直接接触文件系统或 API Key | `preload-whitelist.test.ts` |
+
+**残余风险：** 主进程为「重新分析」保留最近 8 条截图的内存图片副本，同用户进程理论可读取本进程内存（属操作系统信任边界），退出/清空/清除时释放；截图的本地 OCR 与图像理解仍可能因低质量或复杂图表给出不确定结果，UI 会显示 `uncertain` 与识别警告，不编造条件；远程 Vision 服务由用户自行选择并承担其数据政策责任。
 
 
 ## 10. 简历文件（RI-1）

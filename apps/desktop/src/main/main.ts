@@ -1,6 +1,6 @@
-import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, net, protocol, screen } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, net, protocol, screen } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { AnswerStatus, AudioStatus, CoreStatus, DesktopSnapshot, RuntimeSummary } from '../shared/status'
@@ -79,6 +79,8 @@ const activeScreenshots = new Map<string, { controller: AbortController; mode: S
 /** 最近截图的内存图片副本（有界 8 条，仅用于“重新分析”，退出/清除时释放，不落盘）。 */
 const capturedScreenshots = new Map<string, { capture: ScreenshotCapture; mode: ScreenshotMode }>()
 const MAX_RETAINED_CAPTURES = 8
+const SCREENSHOT_TEMP_CLEANUP_INTERVAL_MS = 60 * 60 * 1000
+let screenshotCleanupTimer: NodeJS.Timeout | null = null
 const trackedScreenshots = new Set<string>()
 const MAX_TRACKED_SCREENSHOTS = 64
 const MAX_CONCURRENT_SCREENSHOTS = 3
@@ -444,6 +446,62 @@ function rememberScreenshotCapture(requestId: string, mode: ScreenshotMode, capt
     if (oldest === undefined) break
     capturedScreenshots.delete(oldest)
   }
+}
+
+async function saveScreenshot(requestId: string): Promise<{ saved: boolean; path?: string }> {
+  const retained = capturedScreenshots.get(requestId)
+  const image = retained?.capture.images[0]
+  if (!retained || !image) {
+    throw new Error('截图内容已清除，请重新截图后再保存')
+  }
+  const extension = image.dataUrl.startsWith('data:image/jpeg') ? 'jpg' : image.dataUrl.startsWith('data:image/webp') ? 'webp' : 'png'
+  const defaultName = `realtime-copilot-${Date.now()}.${extension}`
+  const options = {
+    title: '保存截图',
+    defaultPath: join(app.getPath('pictures'), defaultName),
+    filters: [{ name: '图片', extensions: ['png', 'jpg', 'webp'] }],
+  }
+  const result =
+    overlayWindow && !overlayWindow.isDestroyed()
+      ? await dialog.showSaveDialog(overlayWindow, options)
+      : await dialog.showSaveDialog(options)
+  if (result.canceled || !result.filePath) {
+    return { saved: false }
+  }
+  const match = /^data:image\/(?:png|jpeg|jpg|webp);base64,(.*)$/.exec(image.dataUrl)
+  try {
+    if (match) {
+      writeFileSync(result.filePath, Buffer.from(match[1] ?? '', 'base64'), { mode: 0o600 })
+    } else if (image.tempPath) {
+      copyFileSync(image.tempPath, result.filePath)
+    } else {
+      throw new Error('no image data')
+    }
+  } catch {
+    throw new Error('保存截图失败，请检查目标目录权限')
+  }
+  return { saved: true, path: result.filePath }
+}
+
+async function clearScreenshotHistory(): Promise<{ cleared: number; tempRemoved: number }> {
+  let cleared = 0
+  try {
+    if (runtime) {
+      const response = await coreFetch('/api/screenshot/history', {
+        method: 'DELETE',
+        signal: AbortSignal.timeout(2000),
+      })
+      if (response.ok) {
+        const body = (await response.json()) as { cleared?: number }
+        cleared = typeof body.cleared === 'number' ? body.cleared : 0
+      }
+    }
+  } catch {
+    // Core 不可用时仍清理本地内存副本与临时文件
+  }
+  capturedScreenshots.clear()
+  const tempRemoved = clearScreenshotTempFiles()
+  return { cleared, tempRemoved }
 }
 
 async function reanalyzeScreenshot(requestId: string, style?: string): Promise<{ requestId: string }> {
@@ -906,6 +964,10 @@ function registerIpc(): void {
   ipcMain.handle('copilot:screenshot-forget', (_event, requestId: string) => ({
     forgotten: typeof requestId === 'string' && capturedScreenshots.delete(requestId),
   }))
+  ipcMain.handle('copilot:screenshot-save', (_event, requestId: string) =>
+    saveScreenshot(typeof requestId === 'string' ? requestId : ''),
+  )
+  ipcMain.handle('copilot:screenshot-history-clear', () => clearScreenshotHistory())
   ipcMain.handle('copilot:screenshot-latency', (_event, report: ScreenshotLatencyReport) =>
     reportScreenshotLatency(report),
   )
@@ -993,6 +1055,10 @@ function startSmokeWatchdog(): void {
 void app.whenReady().then(async () => {
   registerRendererProtocol()
   cleanupExpiredScreenshots()
+  screenshotCleanupTimer = setInterval(() => {
+    cleanupExpiredScreenshots()
+  }, SCREENSHOT_TEMP_CLEANUP_INTERVAL_MS)
+  screenshotCleanupTimer.unref()
   runtime = readRuntimeFile()
   connection.setRuntime(runtime)
   settingsStore = new OverlaySettingsStore(join(app.getPath('userData'), 'overlay-settings.json'))
@@ -1072,6 +1138,10 @@ void app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  if (screenshotCleanupTimer) {
+    clearInterval(screenshotCleanupTimer)
+    screenshotCleanupTimer = null
+  }
   if (boundsTimer) {
     clearTimeout(boundsTimer)
     boundsTimer = null

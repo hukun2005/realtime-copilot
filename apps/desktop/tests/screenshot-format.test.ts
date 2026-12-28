@@ -73,6 +73,22 @@ describe('parseProgrammingAnswer (V2.2 PR5)', () => {
     expect(parseProgrammingAnswer('').sections).toEqual([])
     expect(parseAnswerBlocks('   \n  ')).toEqual([])
   })
+
+  it('parses and highlights long code output without truncation (scenario G)', () => {
+    const body = Array.from({ length: 400 }, (_, index) => `    total += ${index}  # line ${index}`).join('\n')
+    const answer = `## 3. 完整代码\n\`\`\`python\ndef big():\n    total = 0\n${body}\n    return total\n\`\`\`\n`
+    const parsed = parseProgrammingAnswer(answer)
+    const code = parsed.sections[0]?.blocks[0]
+    expect(code?.kind).toBe('code')
+    if (code?.kind === 'code') {
+      expect(code.code.split('\n')).toHaveLength(403)
+      expect(code.code).toContain('total += 399')
+      const html = highlightCode(code.code, code.language)
+      expect(html).toContain('tok-number')
+      expect(html).toContain('return')
+      expect(html.length).toBeGreaterThan(code.code.length)
+    }
+  })
 })
 
 describe('highlightCode (V2.2 PR5)', () => {

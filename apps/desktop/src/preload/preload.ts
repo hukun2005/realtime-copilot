@@ -85,6 +85,10 @@ const bridge: CopilotBridge = {
     invoke<Awaited<ReturnType<CopilotBridge['reanalyzeScreenshot']>>>('copilot:screenshot-reanalyze', requestId, style),
   forgetScreenshot: (requestId: string) =>
     invoke<Awaited<ReturnType<CopilotBridge['forgetScreenshot']>>>('copilot:screenshot-forget', requestId),
+  saveScreenshot: (requestId: string) =>
+    invoke<Awaited<ReturnType<CopilotBridge['saveScreenshot']>>>('copilot:screenshot-save', requestId),
+  clearScreenshotHistory: () =>
+    invoke<Awaited<ReturnType<CopilotBridge['clearScreenshotHistory']>>>('copilot:screenshot-history-clear'),
   reportScreenshotLatency: (report: ScreenshotLatencyReport) =>
     invoke<Awaited<ReturnType<CopilotBridge['reportScreenshotLatency']>>>('copilot:screenshot-latency', report),
   onOverlayCommand: (listener: (command: OverlayCommand) => void) =>

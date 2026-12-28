@@ -279,3 +279,67 @@ settings(key TEXT PK, value TEXT, updated_at INTEGER)
 ## 11. 开放问题
 
 见 [ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md) 第 10 节的 U1–U10。其中 U1/U3/U6 会直接改变架构判断，必须在前三个相关阶段结束时给出结论并回写本文档。
+
+---
+
+## 12. V2.2 实际架构：语音 + 截图双模式（2026-12-28）
+
+> 本节描述**当前仓库实际代码**（以源码为准）；现有 `AnswerRuntime` 未被重写，截图能力作为独立运行时增量接入。
+
+### 12.1 总体结构
+
+```text
+Desktop (Electron main + preload + Vue3 renderer)
+  ├─ Voice Mode
+  │    └─ CoreConnection(AnswerEventGate) → OverlayState → Overlay.vue(语音页)
+  │         └─ Core /api/answers/* → AnswerRuntime → DeepSeek SSE(answer.* 事件)
+  │
+  └─ Screenshot Mode
+       ├─ 快捷键 Ctrl+Shift+Q / 框选窗 region.html
+       ├─ ScreenshotCaptureService（desktopCapturer，多显示器/DPI/缩放/尺寸限制/临时文件）
+       ├─ main.ts analyzeCaptureOnCore → Core POST /api/screenshot/analyze
+       ├─ CoreConnection(ScreenshotEventGate) → ScreenshotOverlayState → Overlay.vue(截图页)
+       └─ Core ScreenshotRuntime
+            ├─ Capture/预处理（桌面完成，Core 校验图片）
+            ├─ ProblemRecognizer
+            │    ├─ RapidOcrProvider（本地优先，可禁用）
+            │    └─ OpenAICompatibleVisionProvider（默认关闭，env 显式配置）
+            ├─ ProgrammingAnswerEngine（六段式、8 语言、追问上下文）
+            └─ ScreenshotLatencyTracker（T0–T7 有界样本）
+
+Shared Services（语音与截图共用基础设施但上下文/任务隔离）
+  ├─ DeepSeekClient（文本 Provider；不假设多模态）
+  ├─ RAG / 知识库 / 简历上下文
+  ├─ Answer Renderer（Overlay.vue 双模式页）
+  ├─ Latency Metrics（/api/latency/metrics 分语音与 screenshot 分项）
+  └─ Error Handling / 日志脱敏 / 数据治理
+```
+
+### 12.2 独立任务模型
+
+- **语音**：`AnswerRuntime` 继续维护 `answer.started/delta/completed/cancelled/failed` 与 `AnswerEventGate`；`OverlayState` 只处理语音事件。
+- **截图**：`ScreenshotRuntime` 维护独立任务表（有界 `max_tasks`，默认 50，并发 `max_concurrent` 默认 3）与状态机 `capturing → preprocessing → recognizing → answering → completed`，异常态 `cancelled / failed / timeout`；每个任务独立 `requestId`（`^req_[A-Za-z0-9_-]{8,64}$`），重复请求返回原任务不重复执行；不覆盖旧任务，超并发返回 `screenshot_busy`（HTTP 429）。
+- **事件流**：Core 生成 `screenshot.started/state/recognition/delta/completed/cancelled/failed`（协议 Schema 唯一事实源，payload 与 TS/Python 模型自动生成）；`to_protocol_event` 适配为 v1 信封；桌面 `ScreenshotEventGate`（有界 64）过滤终态后事件、重复/乱序 delta；`ScreenshotOverlayState` 有界历史 20 条，独立于语音状态且互不清除。
+- **上下文**：每个截图任务持有独立 `ScreenshotAnswerContext`（主回答最多 12000 字符、最近 6 条追问、单条问题 2000 / 回答 4000 字符）；追问 `follow_up` 与重新生成 `regenerate` 创建新的独立 requestId 并继承父截图上下文，不写回语音会话；编程题 Prompt 不注入语音转写上下文，语音回答也不注入截图题目上下文（仅共享用户简历/项目知识库等公共能力）。
+- **资源与隔离**：语音与截图可并发运行；取消截图只取消对应 `ScreenshotRuntime` 任务，不影响 `AnswerRuntime`，反向同理（`test_screenshot_runtime_v22.py` 交叉取消测试）。
+
+### 12.3 识别与回答管线
+
+- **图片校验**：`ScreenshotImage` 支持 PNG/JPEG/WebP data URL；单图 ≤5MB、总 ≤12MB、最多 4 张；`data` 字段 `repr=False`。
+- **识别编排** `ProblemRecognizer.recognize(images, force_vision=False)`：OCR 优先；当 OCR 未配置/失败/置信度低/文本过短/缺少题目结构或 `force_vision` 且 Vision 已启用时调用 Vision；Vision 解析失败或超时会降级到 OCR 结果（`uncertain=True` + 警告），两者都无有效结果返回错误码（`no_content` / `ocr_not_configured` / `vision_timeout` 等），不编造未见条件。输出统一字段：`questionText / programmingLanguage / requirements / constraints / inputFormat / outputFormat / examples / codeBlocks / tables / diagrams / confidence / recognitionWarnings`（另有 `source / uncertain / timings`）。
+- **Vision 配置**：`RTC_VISION_ENABLED` 默认 false；启用后要求 `RTC_VISION_BASE_URL`、Key 环境变量（默认 `RTC_VISION_API_KEY`）及模型（默认 `gpt-4o-mini`）；`describe` 对 base URL 脱敏、不返回 Key；调用结果与错误码映射、超时与多图支持见 `screenshot/vision.py`。
+- **编程题回答**：`ProgrammingAnswerEngine` 构造系统提示 + 不可信识别数据包裹的 Prompt，按 `resolve_target_language`（题目语言 > 用户偏好 > Python）选择 8 种支持语言；输出约束覆盖六段结构、时间/空间复杂度及推导、正常/空输入/单元素/极端/重复/边界/异常测试用例；流式首段先展示思路后补全代码与分析；`parse_programming_answer` 供解析。
+- **桌面采集**：`ScreenshotCaptureService` 支持 `fullscreen / display / region` 三种模式，使用 Electron `screen` + `desktopCapturer` 映射多显示器坐标与 DPI，支持取消/超时/尺寸限制；框选通过独立 `region.html` 覆盖各显示器；采集结果默认写临时目录，主进程保留最近 8 条内存副本用于「重新分析」；`saveScreenshot`、`forgetScreenshot`、`clearScreenshotHistory` 提供主动保存与清理。
+- **UI**：`Overlay.vue` 在既有窗口内增加「语音问答 / 截图问答」模式切换；截图页顶部（模式/状态/截图时间/识别状态/取消 + 三种新建截图）、中部（本地预览、识别结果与不确定提示、六段回答、代码高亮/复制/滚动）、底部（追问输入、重新分析、重新生成、详细/简洁、保存、清除当前、历史/清空历史）；`screenshot-format.ts` 负责六段解析、HTML 转义后的轻量语法高亮与复制。
+
+### 12.4 关键文件索引
+
+- 桌面：`apps/desktop/src/main/main.ts`、`screenshot-capture.ts`、`screenshot-events.ts`、`core-connection.ts`、`shortcut-registry.ts`、`overlay-settings.ts`、`window-bounds.ts`；`src/preload/preload.ts`；`src/shared/{screenshot,ipc,bridge,overlay}.ts`；`src/renderer/{Overlay.vue,overlay.css,region.ts,services/screenshot-state.ts,services/screenshot-format.ts}`。
+- Core：`services/copilot-core/src/copilot_core/screenshot/{models,ocr,vision,recognizer,factory,programming,latency,runtime,protocol}.py`；`app.py`。
+- 协议：`packages/protocol/schema/events.v1.json`、生成产物、`fixtures/screenshot.*.json`。
+
+### 12.5 已知边界与未验证
+
+- 真实 RapidOCR 识别质量、真实 Vision 服务、真实 DeepSeek 流式回答质量与延迟、Windows Electron 实机截图/多显示器 DPI/剪贴板/保存对话框均**未在真实环境验证（BLOCKED）**；详见 `docs/PROJECT_STATUS.md` 第 7 节与 `TEST_PLAN.md` V2.2 节。
+- 30 分钟真实截图长稳未执行；自动化仅提供 150 轮加速有界测试。
+- `setContentProtection` 仅作为隐私选项，不保证在所有屏幕共享/会议软件场景不可见。
