@@ -27,6 +27,32 @@ public static class ProcessLoopbackProbe
     /// <summary>微软官方文档给出的最低 Build。</summary>
     public const int MinimumBuild = 20348;
 
+    /// <summary>
+    /// 本机是否支持 Windows Core Audio Process Loopback。
+    /// 兼容性判断：Windows Build ≥ 20348 且当前 NAudio 构建暴露进程级 API；两者都满足才标记支持。
+    /// </summary>
+    public static ProcessLoopbackSupport DetectSupport()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return new ProcessLoopbackSupport(false, MinimumBuild, 0, false, "unavailable", "process loopback capture is only available on Windows");
+        }
+
+        var build = Environment.OSVersion.Version.Build;
+        var apiPresent = DetectApi();
+        if (build < MinimumBuild)
+        {
+            return new ProcessLoopbackSupport(false, MinimumBuild, build, apiPresent, "windows_build_too_old", $"Windows build {build} is below the minimum supported build {MinimumBuild}");
+        }
+
+        if (!apiPresent)
+        {
+            return new ProcessLoopbackSupport(false, MinimumBuild, build, false, "api_missing", "process-loopback API is not present in this NAudio build");
+        }
+
+        return new ProcessLoopbackSupport(true, MinimumBuild, build, true, "process_loopback", null);
+    }
+
     /// <summary>探测本机能力；不启动采集、不修改任何设备状态。</summary>
     /// <param name="targetPid">可选的目标进程 ID。</param>
     /// <returns>探测报告。</returns>
