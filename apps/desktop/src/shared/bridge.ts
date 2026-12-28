@@ -2,7 +2,7 @@ import type { EventOf } from '@realtime-copilot/protocol'
 import type { AudioStatus, CoreStatus, DesktopSnapshot } from './status'
 import type { OverlayCommand, OverlaySettings } from './overlay'
 import type {
-  ScreenshotDesktopEvent,
+  ScreenshotBridgeEvent,
   ScreenshotMode,
   ScreenshotRegion,
 } from './screenshot'
@@ -25,6 +25,13 @@ export interface AnswerLatencyReport {
   requestId: string
   receivedAtMs: number
   displayedAtMs: number
+}
+
+/** V2.2：截图首段答案实际显示时间上报（T6；用于独立截图性能统计）。 */
+export interface ScreenshotLatencyReport {
+  requestId: string
+  receivedAtMs?: number
+  displayedAtMs?: number
 }
 
 export type AnswerEvent = EventOf<
@@ -104,8 +111,14 @@ export interface CopilotBridge {
   captureScreenshot(mode: ScreenshotMode): Promise<{ requestId: string }>
   /** 取消进行中的截图采集任务（传入 requestId 时仅取消对应任务）。 */
   cancelScreenshot(requestId?: string): Promise<boolean>
-  /** 订阅主进程截图采集事件。 */
-  onScreenshotEvent(listener: (event: ScreenshotDesktopEvent) => void): () => void
+  /** 基于同一截图任务上下文继续追问；返回新的追问任务 requestId。 */
+  screenshotFollowUp(requestId: string, question: string, style?: string): Promise<{ requestId: string }>
+  /** 使用同一题目识别结果重新生成回答；返回新的任务 requestId。 */
+  screenshotRegenerate(requestId: string, style?: string): Promise<{ requestId: string }>
+  /** 上报截图首段答案在桌面实际显示时间（独立截图 T6 指标）。 */
+  reportScreenshotLatency(report: ScreenshotLatencyReport): Promise<{ recorded: boolean }>
+  /** 订阅主进程截图采集与 Core 截图事件。 */
+  onScreenshotEvent(listener: (event: ScreenshotBridgeEvent) => void): () => void
   /** 框选窗口提交选择结果（仅区域选择窗口调用）。 */
   submitRegion(region: ScreenshotRegion): Promise<void>
   /** 框选窗口取消选择（Esc / 关闭）。 */

@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "screenshot.delta",
+  "eventId": "evt_a9dc4aa19e6d46258246e04e072b2518",
+  "requestId": "req_9b4de9bbd8ba4464b4a1162ff25b0752",
+  "ts": 1763700005000,
+  "payload": {
+    "delta": "## 1. 题目理解\n",
+    "sequence": 1
+  }
+}

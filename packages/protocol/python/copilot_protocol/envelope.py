@@ -35,6 +35,13 @@ from .models import (
     HelloEvent,
     PingEvent,
     PongEvent,
+    ScreenshotCancelledEvent,
+    ScreenshotCompletedEvent,
+    ScreenshotDeltaEvent,
+    ScreenshotFailedEvent,
+    ScreenshotRecognitionEvent,
+    ScreenshotStartedEvent,
+    ScreenshotStateEvent,
     SystemErrorEvent,
     SystemErrorPayload,
     SystemReadyEvent,
@@ -65,6 +72,13 @@ EVENT_TYPES: tuple[str, ...] = (
     "answer.failed",
     "answer.subscribe",
     "answer.unsubscribe",
+    "screenshot.started",
+    "screenshot.state",
+    "screenshot.recognition",
+    "screenshot.delta",
+    "screenshot.completed",
+    "screenshot.cancelled",
+    "screenshot.failed",
 )
 
 ConcreteEvent: TypeAlias = (
@@ -83,6 +97,13 @@ ConcreteEvent: TypeAlias = (
     | AnswerFailedEvent
     | AnswerSubscribeEvent
     | AnswerUnsubscribeEvent
+    | ScreenshotStartedEvent
+    | ScreenshotStateEvent
+    | ScreenshotRecognitionEvent
+    | ScreenshotDeltaEvent
+    | ScreenshotCompletedEvent
+    | ScreenshotCancelledEvent
+    | ScreenshotFailedEvent
 )
 
 

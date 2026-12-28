@@ -38,6 +38,13 @@ export const EVENT_TYPES = [
   'answer.failed',
   'answer.subscribe',
   'answer.unsubscribe',
+  'screenshot.started',
+  'screenshot.state',
+  'screenshot.recognition',
+  'screenshot.delta',
+  'screenshot.completed',
+  'screenshot.cancelled',
+  'screenshot.failed',
 ] as const
 
 /** 事件类型别名。 */

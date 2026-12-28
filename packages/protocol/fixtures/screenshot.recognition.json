@@ -1,0 +1,61 @@
+{
+  "v": 1,
+  "type": "screenshot.recognition",
+  "eventId": "evt_0385af6d03324091aa0bfd1c2410f352",
+  "requestId": "req_baa1d5b42dc44cf88c104ff9779e5a52",
+  "ts": 1763700005000,
+  "payload": {
+    "recognition": {
+      "questionText": "给定整数数组和目标值，返回两数之和的下标。",
+      "programmingLanguage": "python",
+      "requirements": [
+        "返回两个下标"
+      ],
+      "constraints": [
+        "2 <= n <= 10^5"
+      ],
+      "inputFormat": "第一行 n 和 target，第二行 n 个整数",
+      "outputFormat": "输出两个下标",
+      "examples": [
+        "输入：[2,7,11,15], 9 输出：[0,1]"
+      ],
+      "codeBlocks": [
+        {
+          "language": "python",
+          "code": "def two_sum(nums, target):\n    return []"
+        }
+      ],
+      "tables": [
+        {
+          "title": "示例",
+          "headers": [
+            "输入",
+            "输出"
+          ],
+          "rows": [
+            [
+              "[2,7], 9",
+              "[0,1]"
+            ]
+          ]
+        }
+      ],
+      "diagrams": [
+        {
+          "kind": "flowchart",
+          "description": "遍历数组并用哈希表记录已见元素"
+        }
+      ],
+      "confidence": 0.92,
+      "recognitionWarnings": [],
+      "source": "vision",
+      "uncertain": false,
+      "timings": {
+        "ocrMs": 12.5,
+        "visionMs": 820.0
+      }
+    },
+    "provider": "rapidocr",
+    "model": null
+  }
+}

@@ -782,6 +782,310 @@ class AnswerUnsubscribeEvent(BaseModel):
     payload: AnswerUnsubscribePayload
 
 
+class ScreenshotMode(
+    RootModel[Literal['fullscreen', 'display', 'region', 'follow_up']]
+):
+    root: Annotated[
+        Literal['fullscreen', 'display', 'region', 'follow_up'],
+        Field(
+            description='截图任务模式：三种捕获方式与基于截图上下文的追问。',
+            title='ScreenshotMode',
+        ),
+    ]
+
+
+class ScreenshotState(
+    RootModel[
+        Literal[
+            'idle',
+            'capturing',
+            'preprocessing',
+            'recognizing',
+            'answering',
+            'completed',
+            'cancelled',
+            'failed',
+            'timeout',
+        ]
+    ]
+):
+    root: Annotated[
+        Literal[
+            'idle',
+            'capturing',
+            'preprocessing',
+            'recognizing',
+            'answering',
+            'completed',
+            'cancelled',
+            'failed',
+            'timeout',
+        ],
+        Field(title='ScreenshotState'),
+    ]
+
+
+class ScreenshotCodeBlock(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    language: Annotated[str | None, Field(max_length=32)]
+    code: str
+
+
+class Header(RootModel[str]):
+    root: Annotated[str, Field(max_length=200)]
+
+
+class RowItem(RootModel[str]):
+    root: Annotated[str, Field(max_length=200)]
+
+
+class Row(RootModel[list[RowItem]]):
+    root: Annotated[list[RowItem], Field(max_length=64)]
+
+
+class ScreenshotTableBlock(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    title: Annotated[str | None, Field(max_length=200)]
+    headers: Annotated[list[Header], Field(max_length=64)]
+    rows: Annotated[list[Row], Field(max_length=200)]
+
+
+class ScreenshotDiagramBlock(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    kind: Annotated[str | None, Field(max_length=32)]
+    description: Annotated[str, Field(max_length=4000)]
+
+
+class ScreenshotTimings(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    ocr_ms: Annotated[float | None, Field(alias='ocrMs', ge=0.0)]
+    vision_ms: Annotated[float | None, Field(alias='visionMs', ge=0.0)]
+
+
+class Requirement(RootModel[str]):
+    root: Annotated[str, Field(max_length=2000)]
+
+
+class Constraint(RootModel[str]):
+    root: Annotated[str, Field(max_length=2000)]
+
+
+class Example(RootModel[str]):
+    root: Annotated[str, Field(max_length=4000)]
+
+
+class RecognitionWarning(RootModel[str]):
+    root: Annotated[str, Field(max_length=500)]
+
+
+class ScreenshotRecognition(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    question_text: Annotated[str, Field(alias='questionText')]
+    programming_language: Annotated[
+        str | None, Field(alias='programmingLanguage', max_length=32)
+    ]
+    requirements: Annotated[list[Requirement], Field(max_length=64)]
+    constraints: Annotated[list[Constraint], Field(max_length=64)]
+    input_format: Annotated[str | None, Field(alias='inputFormat', max_length=4000)]
+    output_format: Annotated[str | None, Field(alias='outputFormat', max_length=4000)]
+    examples: Annotated[list[Example], Field(max_length=64)]
+    code_blocks: Annotated[
+        list[ScreenshotCodeBlock], Field(alias='codeBlocks', max_length=32)
+    ]
+    tables: Annotated[list[ScreenshotTableBlock], Field(max_length=32)]
+    diagrams: Annotated[list[ScreenshotDiagramBlock], Field(max_length=32)]
+    confidence: Annotated[float, Field(ge=0.0, le=1.0)]
+    recognition_warnings: Annotated[
+        list[RecognitionWarning], Field(alias='recognitionWarnings', max_length=32)
+    ]
+    source: Annotated[str, Field(max_length=32)]
+    uncertain: bool
+    timings: ScreenshotTimings
+
+
+class ScreenshotStartedPayload(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    mode: ScreenshotMode
+    captured_at: Annotated[int | None, Field(alias='capturedAt', ge=0)] = None
+    triggered_at: Annotated[int | None, Field(alias='triggeredAt', ge=0)] = None
+    image_count: Annotated[int | None, Field(alias='imageCount', ge=0)] = None
+    parent_request_id: Annotated[RequestId | None, Field(alias='parentRequestId')] = (
+        None
+    )
+
+
+class ScreenshotStatePayload(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    state: ScreenshotState
+    language: Annotated[str | None, Field(max_length=32)] = None
+    attempt: Annotated[int | None, Field(ge=0)] = None
+    provider: Annotated[str | None, Field(max_length=64)] = None
+    model: Annotated[str | None, Field(max_length=128)] = None
+
+
+class ScreenshotRecognitionPayload(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    recognition: ScreenshotRecognition
+    provider: Annotated[str | None, Field(max_length=64)] = None
+    model: Annotated[str | None, Field(max_length=128)] = None
+
+
+class ScreenshotDeltaPayload(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    delta: Annotated[str, Field(max_length=8000)]
+    sequence: Annotated[int, Field(ge=1)]
+
+
+class ScreenshotCompletedPayload(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    answer: str
+    finish_reason: Annotated[str, Field(alias='finishReason', max_length=64)]
+    sequence: Annotated[int, Field(ge=1)]
+    language: Annotated[str | None, Field(max_length=32)] = None
+    detail_style: Annotated[
+        Literal['detailed', 'concise'] | None, Field(alias='detailStyle')
+    ] = None
+
+
+class ScreenshotCancelledPayload(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    reason: Annotated[str, Field(max_length=128)]
+
+
+class ScreenshotFailedPayload(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    code: Annotated[str, Field(max_length=64)]
+    message: Annotated[str, Field(max_length=500)]
+    retryable: bool
+
+
+class ScreenshotStartedEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    v: Literal[1]
+    type: Literal['screenshot.started']
+    event_id: Annotated[EventId, Field(alias='eventId')]
+    request_id: Annotated[RequestId | None, Field(alias='requestId')] = None
+    ts: Annotated[int, Field(ge=0)]
+    payload: ScreenshotStartedPayload
+
+
+class ScreenshotStateEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    v: Literal[1]
+    type: Literal['screenshot.state']
+    event_id: Annotated[EventId, Field(alias='eventId')]
+    request_id: Annotated[RequestId | None, Field(alias='requestId')] = None
+    ts: Annotated[int, Field(ge=0)]
+    payload: ScreenshotStatePayload
+
+
+class ScreenshotRecognitionEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    v: Literal[1]
+    type: Literal['screenshot.recognition']
+    event_id: Annotated[EventId, Field(alias='eventId')]
+    request_id: Annotated[RequestId | None, Field(alias='requestId')] = None
+    ts: Annotated[int, Field(ge=0)]
+    payload: ScreenshotRecognitionPayload
+
+
+class ScreenshotDeltaEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    v: Literal[1]
+    type: Literal['screenshot.delta']
+    event_id: Annotated[EventId, Field(alias='eventId')]
+    request_id: Annotated[RequestId | None, Field(alias='requestId')] = None
+    ts: Annotated[int, Field(ge=0)]
+    payload: ScreenshotDeltaPayload
+
+
+class ScreenshotCompletedEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    v: Literal[1]
+    type: Literal['screenshot.completed']
+    event_id: Annotated[EventId, Field(alias='eventId')]
+    request_id: Annotated[RequestId | None, Field(alias='requestId')] = None
+    ts: Annotated[int, Field(ge=0)]
+    payload: ScreenshotCompletedPayload
+
+
+class ScreenshotCancelledEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    v: Literal[1]
+    type: Literal['screenshot.cancelled']
+    event_id: Annotated[EventId, Field(alias='eventId')]
+    request_id: Annotated[RequestId | None, Field(alias='requestId')] = None
+    ts: Annotated[int, Field(ge=0)]
+    payload: ScreenshotCancelledPayload
+
+
+class ScreenshotFailedEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    v: Literal[1]
+    type: Literal['screenshot.failed']
+    event_id: Annotated[EventId, Field(alias='eventId')]
+    request_id: Annotated[RequestId | None, Field(alias='requestId')] = None
+    ts: Annotated[int, Field(ge=0)]
+    payload: ScreenshotFailedPayload
+
+
 class Sources(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -842,6 +1146,13 @@ class EventV1(
         | AnswerFailedEvent
         | AnswerSubscribeEvent
         | AnswerUnsubscribeEvent
+        | ScreenshotStartedEvent
+        | ScreenshotStateEvent
+        | ScreenshotRecognitionEvent
+        | ScreenshotDeltaEvent
+        | ScreenshotCompletedEvent
+        | ScreenshotCancelledEvent
+        | ScreenshotFailedEvent
     ]
 ):
     root: Annotated[
@@ -865,7 +1176,14 @@ class EventV1(
         | AnswerCancelledEvent
         | AnswerFailedEvent
         | AnswerSubscribeEvent
-        | AnswerUnsubscribeEvent,
+        | AnswerUnsubscribeEvent
+        | ScreenshotStartedEvent
+        | ScreenshotStateEvent
+        | ScreenshotRecognitionEvent
+        | ScreenshotDeltaEvent
+        | ScreenshotCompletedEvent
+        | ScreenshotCancelledEvent
+        | ScreenshotFailedEvent,
         Field(
             description='RealTime Copilot 有线协议 v1。JSON Schema 是唯一事实来源；TypeScript 类型与 Python Pydantic 模型由 scripts/generate.mjs 生成，C# DTO 手写并由 fixtures 往返测试约束。所有事件共用同一 envelope：v/type/eventId/requestId/ts/payload。',
             title='EventV1',

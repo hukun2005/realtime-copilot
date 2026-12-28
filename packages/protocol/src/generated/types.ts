@@ -30,6 +30,13 @@ export type EventV1 =
   | AnswerFailedEvent
   | AnswerSubscribeEvent
   | AnswerUnsubscribeEvent
+  | ScreenshotStartedEvent
+  | ScreenshotStateEvent
+  | ScreenshotRecognitionEvent
+  | ScreenshotDeltaEvent
+  | ScreenshotCompletedEvent
+  | ScreenshotCancelledEvent
+  | ScreenshotFailedEvent
 /**
  * 事件唯一标识；由发送方生成，接收方只用于日志与关联，不承担幂等语义。
  */
@@ -106,6 +113,20 @@ export type AnswerRiskReasons =
   | [string, string, string, string]
   | [string, string, string, string, string]
   | [string, string, string, string, string, string]
+/**
+ * 截图任务模式：三种捕获方式与基于截图上下文的追问。
+ */
+export type ScreenshotMode = 'fullscreen' | 'display' | 'region' | 'follow_up'
+export type ScreenshotState =
+  | 'idle'
+  | 'capturing'
+  | 'preprocessing'
+  | 'recognizing'
+  | 'answering'
+  | 'completed'
+  | 'cancelled'
+  | 'failed'
+  | 'timeout'
 
 export interface HelloEvent {
   v: 1
@@ -469,4 +490,159 @@ export interface AnswerUnsubscribeEvent {
 }
 export interface AnswerUnsubscribePayload {
   sessionId: SessionId
+}
+export interface ScreenshotStartedEvent {
+  v: 1
+  type: 'screenshot.started'
+  eventId: EventId
+  requestId?: RequestId
+  ts: number
+  payload: ScreenshotStartedPayload
+}
+export interface ScreenshotStartedPayload {
+  mode: ScreenshotMode
+  capturedAt?: number
+  triggeredAt?: number
+  imageCount?: number
+  parentRequestId?: RequestId
+}
+export interface ScreenshotStateEvent {
+  v: 1
+  type: 'screenshot.state'
+  eventId: EventId
+  requestId?: RequestId
+  ts: number
+  payload: ScreenshotStatePayload
+}
+export interface ScreenshotStatePayload {
+  state: ScreenshotState
+  language?: string | null
+  attempt?: number
+  provider?: string | null
+  model?: string | null
+}
+export interface ScreenshotRecognitionEvent {
+  v: 1
+  type: 'screenshot.recognition'
+  eventId: EventId
+  requestId?: RequestId
+  ts: number
+  payload: ScreenshotRecognitionPayload
+}
+export interface ScreenshotRecognitionPayload {
+  recognition: ScreenshotRecognition
+  provider?: string | null
+  model?: string | null
+}
+export interface ScreenshotRecognition {
+  questionText: string
+  programmingLanguage: string | null
+  /**
+   * @maxItems 64
+   */
+  requirements: string[]
+  /**
+   * @maxItems 64
+   */
+  constraints: string[]
+  inputFormat: string | null
+  outputFormat: string | null
+  /**
+   * @maxItems 64
+   */
+  examples: string[]
+  /**
+   * @maxItems 32
+   */
+  codeBlocks: ScreenshotCodeBlock[]
+  /**
+   * @maxItems 32
+   */
+  tables: ScreenshotTableBlock[]
+  /**
+   * @maxItems 32
+   */
+  diagrams: ScreenshotDiagramBlock[]
+  confidence: number
+  /**
+   * @maxItems 32
+   */
+  recognitionWarnings: string[]
+  source: string
+  uncertain: boolean
+  timings: ScreenshotTimings
+}
+export interface ScreenshotCodeBlock {
+  language: string | null
+  code: string
+}
+export interface ScreenshotTableBlock {
+  title: string | null
+  /**
+   * @maxItems 64
+   */
+  headers: string[]
+  /**
+   * @maxItems 200
+   */
+  rows: string[][]
+}
+export interface ScreenshotDiagramBlock {
+  kind: string | null
+  description: string
+}
+export interface ScreenshotTimings {
+  ocrMs: number | null
+  visionMs: number | null
+}
+export interface ScreenshotDeltaEvent {
+  v: 1
+  type: 'screenshot.delta'
+  eventId: EventId
+  requestId?: RequestId
+  ts: number
+  payload: ScreenshotDeltaPayload
+}
+export interface ScreenshotDeltaPayload {
+  delta: string
+  sequence: number
+}
+export interface ScreenshotCompletedEvent {
+  v: 1
+  type: 'screenshot.completed'
+  eventId: EventId
+  requestId?: RequestId
+  ts: number
+  payload: ScreenshotCompletedPayload
+}
+export interface ScreenshotCompletedPayload {
+  answer: string
+  finishReason: string
+  sequence: number
+  language?: string | null
+  detailStyle?: 'detailed' | 'concise'
+}
+export interface ScreenshotCancelledEvent {
+  v: 1
+  type: 'screenshot.cancelled'
+  eventId: EventId
+  requestId?: RequestId
+  ts: number
+  payload: ScreenshotCancelledPayload
+}
+export interface ScreenshotCancelledPayload {
+  reason: string
+}
+export interface ScreenshotFailedEvent {
+  v: 1
+  type: 'screenshot.failed'
+  eventId: EventId
+  requestId?: RequestId
+  ts: number
+  payload: ScreenshotFailedPayload
+}
+export interface ScreenshotFailedPayload {
+  code: string
+  message: string
+  retryable: boolean
 }

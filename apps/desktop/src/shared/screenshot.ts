@@ -1,5 +1,7 @@
 /** V2.2：截图问答共享类型与纯函数（主进程 / preload / 渲染进程 / 测试共用）。 */
 
+import type { EventOf } from '@realtime-copilot/protocol'
+
 export type ScreenshotMode = 'fullscreen' | 'display' | 'region'
 
 export const SCREENSHOT_MODES: { key: ScreenshotMode; label: string }[] = [
@@ -242,10 +244,38 @@ export function screenshotErrorMessage(code: string): string {
     temp_store_failed: '截图临时文件保存失败，请检查磁盘空间',
     permission_denied: '无屏幕截图权限，请在系统设置中允许后重试',
     core_unavailable: 'Core 服务未连接，截图已保存在本地，可稍后重试',
+    core_service_error: 'Core 服务异常，请稍后重试',
+    screenshot_busy: '同时进行的截图任务已达上限，请稍后再试',
+    answer_runtime_unavailable: '回答模型未配置，请先配置 DeepSeek API Key',
+    ocr_not_configured: '本地 OCR 未启用，请安装本地 OCR 引擎或配置视觉模型',
+    ocr_failed: '本地 OCR 识别失败，请重试或配置视觉模型补充识别',
+    vision_not_configured: '视觉模型未配置，已尝试使用本地 OCR',
+    vision_timeout: '视觉识别超时，请稍后重试',
+    invalid_response: '视觉模型返回内容无法解析，请检查识别结果或重试',
+    no_content: '图片中没有可识别的内容，请重新截图',
+    question_required: '请输入追问内容',
+    screenshot_failed: '截图问答失败，请稍后重试',
     capture_failed: '截图失败，请重试',
   }
   return messages[code] ?? `截图失败：${code}`
 }
+
+/** 截图任务模式：三种采集方式 + 基于同一截图上下文的追问。 */
+export type ScreenshotTaskMode = ScreenshotMode | 'follow_up'
+
+/** Core → 渲染进程的 screenshot.* 协议事件（类型来自协议 Schema 生成产物）。 */
+export type ScreenshotCoreEvent = EventOf<
+  | 'screenshot.started'
+  | 'screenshot.state'
+  | 'screenshot.recognition'
+  | 'screenshot.delta'
+  | 'screenshot.completed'
+  | 'screenshot.cancelled'
+  | 'screenshot.failed'
+>
+
+/** 通过 copilot:screenshot-event 转发的联合事件。 */
+export type ScreenshotBridgeEvent = ScreenshotDesktopEvent | ScreenshotCoreEvent
 
 /** 主进程 → 渲染进程的截图采集事件。 */
 export type ScreenshotDesktopEvent =

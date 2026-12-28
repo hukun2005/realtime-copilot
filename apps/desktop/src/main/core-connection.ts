@@ -5,6 +5,11 @@ import { INITIAL_CORE_STATUS, reduceCoreStatus, type CoreEvent } from './core-st
 import type { RuntimeFile } from './runtime-file'
 import type { CaptureOptions, TranscriptEvent } from '../shared/bridge'
 import { AnswerEventGate, isAnswerEvent, nextReconnectDelay, type AnswerEvent } from './answer-events'
+import {
+  ScreenshotEventGate,
+  isScreenshotCoreEvent,
+  type ScreenshotCoreEvent,
+} from './screenshot-events'
 
 const HANDSHAKE_TIMEOUT_MS = 5000
 
@@ -21,7 +26,9 @@ export class CoreConnection {
   private readonly listeners = new Set<(status: CoreStatus) => void>()
   private readonly answerListeners = new Set<(event: AnswerEvent) => void>()
   private readonly transcriptListeners = new Set<(event: TranscriptEvent) => void>()
+  private readonly screenshotListeners = new Set<(event: ScreenshotCoreEvent) => void>()
   private readonly answerGate = new AnswerEventGate()
+  private readonly screenshotGate = new ScreenshotEventGate()
   private answerSessionId: string | null = null
   private reconnectTimer: NodeJS.Timeout | null = null
   private reconnectAttempt = 0
@@ -62,6 +69,14 @@ export class CoreConnection {
     if (this.socket && this.status.phase === 'connected') {
       if (previous) this.sendSubscribe('answer.unsubscribe', previous)
       if (sessionId) this.sendSubscribe('answer.subscribe', sessionId)
+    }
+  }
+
+  /** 订阅 Core screenshot.* 事件；与语音答案事件完全独立。 */
+  onScreenshotEvent(listener: (event: ScreenshotCoreEvent) => void): () => void {
+    this.screenshotListeners.add(listener)
+    return () => {
+      this.screenshotListeners.delete(listener)
     }
   }
 
@@ -253,6 +268,10 @@ export class CoreConnection {
       default:
         if (isAnswerEvent(event) && this.answerGate.accept(event)) {
           for (const listener of this.answerListeners) listener(event)
+          return
+        }
+        if (isScreenshotCoreEvent(event) && this.screenshotGate.accept(event)) {
+          for (const listener of this.screenshotListeners) listener(event)
         }
         return
     }

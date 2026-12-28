@@ -5,11 +5,12 @@ import type {
   CaptureOptions,
   CopilotBridge,
   ResumeProjectPatch,
+  ScreenshotLatencyReport,
   TranscriptEvent,
 } from '../shared/bridge'
 import type { CoreStatus } from '../shared/status'
 import type { OverlayCommand, OverlaySettings } from '../shared/overlay'
-import type { ScreenshotDesktopEvent, ScreenshotMode, ScreenshotRegion } from '../shared/screenshot'
+import type { ScreenshotBridgeEvent, ScreenshotMode, ScreenshotRegion } from '../shared/screenshot'
 import {
   isAllowedEventChannel,
   isAllowedInvokeChannel,
@@ -76,6 +77,12 @@ const bridge: CopilotBridge = {
   submitRegion: (region: ScreenshotRegion) =>
     invoke<Awaited<ReturnType<CopilotBridge['submitRegion']>>>('copilot:screenshot-region-submit', region),
   cancelRegion: () => invoke<Awaited<ReturnType<CopilotBridge['cancelRegion']>>>('copilot:screenshot-region-cancel'),
+  screenshotFollowUp: (requestId: string, question: string, style?: string) =>
+    invoke<Awaited<ReturnType<CopilotBridge['screenshotFollowUp']>>>('copilot:screenshot-followup', requestId, question, style),
+  screenshotRegenerate: (requestId: string, style?: string) =>
+    invoke<Awaited<ReturnType<CopilotBridge['screenshotRegenerate']>>>('copilot:screenshot-regenerate', requestId, style),
+  reportScreenshotLatency: (report: ScreenshotLatencyReport) =>
+    invoke<Awaited<ReturnType<CopilotBridge['reportScreenshotLatency']>>>('copilot:screenshot-latency', report),
   onOverlayCommand: (listener: (command: OverlayCommand) => void) =>
     subscribe('copilot:overlay-command', listener),
   onOverlaySettings: (listener: (settings: OverlaySettings) => void) =>
@@ -84,7 +91,7 @@ const bridge: CopilotBridge = {
     subscribe('copilot:transcript-event', listener),
   onAnswerEvent: (listener: (event: AnswerEvent) => void) =>
     subscribe('copilot:answer-event', listener),
-  onScreenshotEvent: (listener: (event: ScreenshotDesktopEvent) => void) =>
+  onScreenshotEvent: (listener: (event: ScreenshotBridgeEvent) => void) =>
     subscribe('copilot:screenshot-event', listener),
   onCoreStatus: (listener: (status: CoreStatus) => void) =>
     subscribe('copilot:core-status', listener),

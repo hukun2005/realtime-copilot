@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "screenshot.started",
+  "eventId": "evt_bd3229c6bdb24b74a96408970966325a",
+  "requestId": "req_0242220557f349a7b5cc97ef03236e5b",
+  "ts": 1763700005000,
+  "payload": {
+    "mode": "region",
+    "capturedAt": 1763700004000,
+    "triggeredAt": 1763700003000,
+    "imageCount": 1
+  }
+}

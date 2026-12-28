@@ -11,6 +11,7 @@ import type {
   ResumeProjectPatch,
   ResumeProjectRecord,
   ResumeRecord,
+  ScreenshotLatencyReport,
   TranscriptEvent,
 } from '../shared/bridge'
 import type { OverlayAction, OverlayCommand, OverlaySettings } from '../shared/overlay'
@@ -20,6 +21,9 @@ import {
   SCREENSHOT_TEMP_MAX_AGE_MS,
   isScreenshotMode,
   screenshotErrorMessage,
+  type ScreenshotBridgeEvent,
+  type ScreenshotCapture,
+  type ScreenshotCoreEvent,
   type ScreenshotDesktopEvent,
   type ScreenshotDisplay,
   type ScreenshotMode,
@@ -69,8 +73,11 @@ let rendererLoaded = false
 let smokeFinished = false
 let isQuitting = false
 let unsubscribeAnswer: (() => void) | null = null
+let unsubscribeScreenshot: (() => void) | null = null
 let screenshotService: ScreenshotCaptureService | null = null
-const activeScreenshots = new Map<string, { controller: AbortController; mode: ScreenshotMode }>()
+const activeScreenshots = new Map<string, { controller: AbortController; mode: ScreenshotMode; triggeredAt: number }>()
+const trackedScreenshots = new Set<string>()
+const MAX_TRACKED_SCREENSHOTS = 64
 const MAX_CONCURRENT_SCREENSHOTS = 3
 let pendingRegion: {
   window: BrowserWindow
@@ -231,6 +238,45 @@ async function reportAnswerLatency(report: AnswerLatencyReport): Promise<void> {
   })
 }
 
+async function screenshotCoreAction<T>(path: string, payload: unknown): Promise<T> {
+  const response = await coreFetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    const info = await readScreenshotCoreError(response)
+    throw new Error(info.message)
+  }
+  return (await response.json()) as T
+}
+
+async function screenshotFollowUp(requestId: string, question: string, style?: string): Promise<{ requestId: string }> {
+  const payload: Record<string, unknown> = { question }
+  if (style) payload.style = style
+  const result = await screenshotCoreAction<{ requestId: string }>(
+    `/api/screenshot/${encodeURIComponent(requestId)}/follow-up`,
+    payload,
+  )
+  trackScreenshotRequest(result.requestId)
+  return result
+}
+
+async function screenshotRegenerate(requestId: string, style?: string): Promise<{ requestId: string }> {
+  const payload: Record<string, unknown> = {}
+  if (style) payload.style = style
+  const result = await screenshotCoreAction<{ requestId: string }>(
+    `/api/screenshot/${encodeURIComponent(requestId)}/regenerate`,
+    payload,
+  )
+  trackScreenshotRequest(result.requestId)
+  return result
+}
+
+async function reportScreenshotLatency(report: ScreenshotLatencyReport): Promise<{ recorded: boolean }> {
+  return screenshotCoreAction<{ recorded: boolean }>('/api/screenshot/latency/client', report)
+}
+
 async function updateResumeProject(id: string, patch: ResumeProjectPatch): Promise<ResumeProjectRecord> {
   return coreApi<ResumeProjectRecord>(`/api/resume-projects/${encodeURIComponent(id)}`, {
     method: 'PATCH',
@@ -308,8 +354,134 @@ function toScreenshotDisplays(): ScreenshotDisplay[] {
   }))
 }
 
-function emitScreenshotEvent(event: ScreenshotDesktopEvent): void {
+function emitScreenshotEvent(event: ScreenshotBridgeEvent): void {
   broadcast('copilot:screenshot-event', event)
+}
+
+function trackScreenshotRequest(requestId: string): void {
+  if (trackedScreenshots.has(requestId)) return
+  trackedScreenshots.add(requestId)
+  while (trackedScreenshots.size > MAX_TRACKED_SCREENSHOTS) {
+    const oldest = trackedScreenshots.values().next().value
+    if (oldest === undefined) break
+    trackedScreenshots.delete(oldest)
+  }
+}
+
+function settleScreenshotRequest(requestId: string): void {
+  trackedScreenshots.delete(requestId)
+}
+
+function buildCoreScreenshotEvent(
+  type: ScreenshotCoreEvent['type'],
+  requestId: string,
+  payload: ScreenshotCoreEvent['payload'],
+): ScreenshotCoreEvent {
+  return {
+    v: 1,
+    type,
+    eventId: `evt_${randomUUID().replace(/-/g, '')}`,
+    requestId,
+    ts: Date.now(),
+    payload,
+  } as ScreenshotCoreEvent
+}
+
+function emitCoreScreenshotFailed(requestId: string, code: string, message: string, retryable: boolean): void {
+  emitScreenshotEvent(
+    buildCoreScreenshotEvent('screenshot.failed', requestId, {
+      code: code.slice(0, 64),
+      message: (message || screenshotErrorMessage(code)).slice(0, 500),
+      retryable,
+    }),
+  )
+}
+
+function emitCoreScreenshotCancelled(requestId: string, reason = 'cancelled'): void {
+  emitScreenshotEvent(
+    buildCoreScreenshotEvent('screenshot.cancelled', requestId, {
+      reason: reason.slice(0, 128),
+    }),
+  )
+}
+
+async function readScreenshotCoreError(response: Response): Promise<{
+  code: string
+  message: string
+  retryable: boolean
+}> {
+  const fallbackCode = response.status === 429 ? 'screenshot_busy' : 'core_service_error'
+  let code = fallbackCode
+  let message = screenshotErrorMessage(code)
+  try {
+    const body = (await response.json()) as { detail?: unknown }
+    const detail = body?.detail
+    if (detail && typeof detail === 'object') {
+      const record = detail as { code?: unknown; message?: unknown }
+      if (typeof record.code === 'string' && record.code.trim()) code = record.code
+      if (typeof record.message === 'string' && record.message.trim()) message = record.message
+    } else if (typeof detail === 'string' && detail.trim()) {
+      code = detail
+    }
+  } catch {
+    // 忽略响应体解析失败，使用状态码兜底提示
+  }
+  return {
+    code,
+    message: message || screenshotErrorMessage(code),
+    retryable: response.status >= 500 || response.status === 429,
+  }
+}
+
+async function analyzeCaptureOnCore(
+  requestId: string,
+  mode: ScreenshotMode,
+  capture: ScreenshotCapture,
+  triggeredAt: number,
+): Promise<void> {
+  trackScreenshotRequest(requestId)
+  try {
+    const response = await coreFetch('/api/screenshot/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId,
+        mode,
+        triggeredAt,
+        capturedAt: capture.capturedAt,
+        images: capture.images.map((image) => ({
+          imageId: image.id,
+          dataUrl: image.dataUrl,
+          width: image.width,
+          height: image.height,
+        })),
+      }),
+    })
+    if (!response.ok) {
+      const info = await readScreenshotCoreError(response)
+      settleScreenshotRequest(requestId)
+      emitCoreScreenshotFailed(requestId, info.code, info.message, info.retryable)
+    }
+  } catch {
+    settleScreenshotRequest(requestId)
+    emitCoreScreenshotFailed(requestId, 'core_unavailable', screenshotErrorMessage('core_unavailable'), true)
+  }
+}
+
+async function cancelCoreScreenshot(requestId: string, reason = 'user_cancelled'): Promise<boolean> {
+  try {
+    const response = await coreFetch(`/api/screenshot/${encodeURIComponent(requestId)}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+      signal: AbortSignal.timeout(1500),
+    })
+    if (!response.ok) return false
+    const body = (await response.json()) as { cancelled?: boolean }
+    return body.cancelled === true
+  } catch {
+    return false
+  }
 }
 
 function closePendingRegion(region: ScreenshotRegion | null): void {
@@ -433,7 +605,7 @@ function startScreenshotCapture(modeInput: ScreenshotMode): { requestId: string 
     return { requestId }
   }
   const controller = new AbortController()
-  activeScreenshots.set(requestId, { controller, mode })
+  activeScreenshots.set(requestId, { controller, mode, triggeredAt: startedAt })
   let timedOut = false
   const timeoutMs = mode === 'region' ? SCREENSHOT_REGION_TIMEOUT_MS + 5000 : SCREENSHOT_CAPTURE_TIMEOUT_MS
   const timer = setTimeout(() => {
@@ -445,6 +617,7 @@ function startScreenshotCapture(modeInput: ScreenshotMode): { requestId: string 
     try {
       const capture = await getScreenshotService().capture(mode, controller.signal, requestId)
       emitScreenshotEvent({ type: 'capture.completed', requestId, mode, capture, ts: Date.now() })
+      void analyzeCaptureOnCore(requestId, mode, capture, startedAt)
     } catch (error) {
       if (error instanceof ScreenshotCancelledError || controller.signal.aborted) {
         if (timedOut) {
@@ -483,21 +656,33 @@ function startScreenshotCapture(modeInput: ScreenshotMode): { requestId: string 
   return { requestId }
 }
 
-function cancelScreenshot(requestId?: string): boolean {
+async function cancelScreenshot(requestId?: string): Promise<boolean> {
+  let cancelled = false
   if (requestId) {
     const task = activeScreenshots.get(requestId)
-    if (!task) return false
-    task.controller.abort()
-    return true
+    if (task) {
+      task.controller.abort()
+      cancelled = true
+    }
+  } else {
+    for (const task of activeScreenshots.values()) {
+      task.controller.abort()
+      cancelled = true
+    }
+    if (pendingRegion) {
+      closePendingRegion(null)
+      cancelled = true
+    }
   }
-  let cancelled = false
-  for (const task of activeScreenshots.values()) {
-    task.controller.abort()
-    cancelled = true
-  }
-  if (pendingRegion) {
-    closePendingRegion(null)
-    cancelled = true
+  const coreTargets = requestId ? [requestId] : [...trackedScreenshots]
+  for (const id of coreTargets) {
+    if (await cancelCoreScreenshot(id)) {
+      cancelled = true
+      settleScreenshotRequest(id)
+      if (connection.getStatus().phase !== 'connected') {
+        emitCoreScreenshotCancelled(id, 'user_cancelled')
+      }
+    }
   }
   return cancelled
 }
@@ -678,6 +863,15 @@ function registerIpc(): void {
     startScreenshotCapture(isScreenshotMode(mode) ? mode : (settingsStore?.get().screenshotMode ?? 'region')),
   )
   ipcMain.handle('copilot:screenshot-cancel', (_event, requestId?: string) => cancelScreenshot(requestId))
+  ipcMain.handle('copilot:screenshot-followup', (_event, requestId: string, question: string, style?: string) =>
+    screenshotFollowUp(requestId, question, style),
+  )
+  ipcMain.handle('copilot:screenshot-regenerate', (_event, requestId: string, style?: string) =>
+    screenshotRegenerate(requestId, style),
+  )
+  ipcMain.handle('copilot:screenshot-latency', (_event, report: ScreenshotLatencyReport) =>
+    reportScreenshotLatency(report),
+  )
   ipcMain.handle('copilot:screenshot-region-submit', (_event, region: ScreenshotRegion) => {
     if (!pendingRegion || !region || typeof region !== 'object') return
     const valid =
@@ -808,6 +1002,17 @@ void app.whenReady().then(async () => {
   unsubscribeAnswer = connection.onAnswerEvent((event) => {
     broadcast('copilot:answer-event', event)
   })
+  unsubscribeScreenshot = connection.onScreenshotEvent((event) => {
+    if (
+      typeof event.requestId === 'string' &&
+      (event.type === 'screenshot.completed' ||
+        event.type === 'screenshot.cancelled' ||
+        event.type === 'screenshot.failed')
+    ) {
+      settleScreenshotRequest(event.requestId)
+    }
+    emitScreenshotEvent(event)
+  })
   connection.onTranscriptEvent((event: TranscriptEvent) => {
     broadcast('copilot:transcript-event', event)
   })
@@ -835,6 +1040,10 @@ app.on('before-quit', () => {
     task.controller.abort()
   }
   activeScreenshots.clear()
+  for (const requestId of trackedScreenshots) {
+    void cancelCoreScreenshot(requestId, 'app_quit')
+  }
+  trackedScreenshots.clear()
   closePendingRegion(null)
   disposeShortcuts?.()
   disposeShortcuts = null
@@ -846,6 +1055,8 @@ app.on('window-all-closed', () => {
   disposeShortcuts = null
   unsubscribeAnswer?.()
   unsubscribeAnswer = null
+  unsubscribeScreenshot?.()
+  unsubscribeScreenshot = null
   connection.disconnect()
   app.quit()
 })

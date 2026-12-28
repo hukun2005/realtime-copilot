@@ -48,6 +48,24 @@ from .logging_setup import get_logger
 from .memory import process_memory
 from .rag import build_rag_context
 from .resume import ResumeFileError, ResumeProjectUpdate, ResumeStore, ingest_resume, sanitize_filename
+from .screenshot import (
+    MAX_IMAGE_BYTES,
+    MAX_IMAGES,
+    MAX_TOTAL_BYTES,
+    ImageValidationError,
+    ProblemRecognizer,
+    ProgrammingAnswerEngine,
+    ScreenshotEvent,
+    ScreenshotImage,
+    ScreenshotLatencyTracker,
+    ScreenshotRuntime,
+    ScreenshotRuntimeError,
+    build_screenshot_recognizer,
+    describe_screenshot_ai,
+    language_preference_from_env,
+    to_protocol_event,
+    validate_screenshot_images,
+)
 from .security import build_runtime_info, remove_runtime_file, write_runtime_file
 from .storage import close, open_database
 from .tickets import TicketIssuer
@@ -60,6 +78,93 @@ from .transcript import (
 from .ws.connection import EventConnection
 
 logger = get_logger("copilot_core.app")
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _screenshot_http_error(exc: ScreenshotRuntimeError) -> HTTPException:
+    status_map = {
+        "screenshot_busy": 429,
+        "invalid_request_id": 400,
+        "invalid_mode": 400,
+        "invalid_timestamp": 400,
+        "unknown_style": 400,
+        "question_required": 400,
+        "no_images": 400,
+        "invalid_image_data": 400,
+        "unsupported_image_type": 400,
+        "empty_image": 400,
+        "image_too_large": 413,
+        "total_size_exceeded": 413,
+        "too_many_images": 413,
+        "screenshot_not_found": 404,
+        "screenshot_not_ready": 409,
+        "screenshot_not_completed": 409,
+        "answer_runtime_unavailable": 503,
+        "runtime_closed": 503,
+    }
+    status = status_map.get(exc.code, 500)
+    return HTTPException(status_code=status, detail={"code": exc.code, "message": exc.message})
+
+
+def _parse_screenshot_timestamp(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ScreenshotRuntimeError("invalid_timestamp", "时间戳无效") from exc
+    if number < 0:
+        raise ScreenshotRuntimeError("invalid_timestamp", "时间戳无效")
+    return number
+
+
+def _parse_screenshot_images(raw_images: Any) -> list[ScreenshotImage]:
+    if not isinstance(raw_images, list) or not raw_images:
+        raise ScreenshotRuntimeError("no_images", "没有可识别的截图")
+    if len(raw_images) > MAX_IMAGES:
+        raise ScreenshotRuntimeError("too_many_images", f"最多支持 {MAX_IMAGES} 张截图")
+    images: list[ScreenshotImage] = []
+    for index, item in enumerate(raw_images):
+        if isinstance(item, str):
+            data_url: Any = item
+            image_id = f"img_{index}"
+            width: int | None = None
+            height: int | None = None
+        elif isinstance(item, dict):
+            data_url = item.get("dataUrl") or item.get("data_url")
+            image_id = str(item.get("imageId") or item.get("id") or f"img_{index}")[:64]
+            raw_width = item.get("width")
+            raw_height = item.get("height")
+            width = raw_width if isinstance(raw_width, int) and raw_width > 0 else None
+            height = raw_height if isinstance(raw_height, int) and raw_height > 0 else None
+        else:
+            raise ScreenshotRuntimeError("invalid_image_data", "图片数据格式无效")
+        if not isinstance(data_url, str):
+            raise ScreenshotRuntimeError("invalid_image_data", "图片数据格式无效")
+        try:
+            images.append(
+                ScreenshotImage.from_data_url(data_url, image_id=image_id, width=width, height=height)
+            )
+        except ImageValidationError as exc:
+            raise ScreenshotRuntimeError(exc.code, exc.message) from exc
+    try:
+        validate_screenshot_images(images)
+    except ImageValidationError as exc:
+        raise ScreenshotRuntimeError(exc.code, exc.message) from exc
+    return images
 
 
 def create_app(
@@ -84,6 +189,9 @@ def create_app(
     """
     ui_connections: set[EventConnection] = set()
     latency = EndToEndLatencyTracker(
+        environment=os.environ.get("RTC_LATENCY_ENV", "unspecified")
+    )
+    screenshot_latency = ScreenshotLatencyTracker(
         environment=os.environ.get("RTC_LATENCY_ENV", "unspecified")
     )
 
@@ -193,6 +301,42 @@ def create_app(
                 app.state.answer_stack = answer_stack
             except Exception:
                 logger.exception("answer runtime creation failed")
+        # V2.2：独立截图运行时（不触碰语音 AnswerRuntime 的 session/provisional/history）。
+        try:
+            screenshot_recognizer = build_screenshot_recognizer()
+        except Exception:
+            logger.exception("screenshot recognizer creation failed")
+            screenshot_recognizer = ProblemRecognizer(ocr=None, vision=None, vision_enabled=False)
+        answer_stack_ready = getattr(app.state, "answer_stack", None)
+        screenshot_engine = None
+        if answer_stack_ready is not None:
+            try:
+                screenshot_engine = ProgrammingAnswerEngine(
+                    client=answer_stack_ready.client,
+                    language_preference=language_preference_from_env(),
+                    detail_style=os.environ.get("RTC_SCREENSHOT_STYLE", "detailed"),
+                )
+            except Exception:
+                logger.exception("screenshot answer engine creation failed")
+
+        async def publish_screenshot_event(event: ScreenshotEvent) -> None:
+            await broadcast(to_protocol_event(event))
+
+        screenshot_runtime = ScreenshotRuntime(
+            recognizer=screenshot_recognizer,
+            answer_engine=screenshot_engine,
+            publish=publish_screenshot_event,
+            latency=screenshot_latency,
+            max_concurrent=_env_int("RTC_SCREENSHOT_MAX_CONCURRENT", 3),
+            max_tasks=_env_int("RTC_SCREENSHOT_MAX_TASKS", 50),
+            task_timeout_seconds=_env_float("RTC_SCREENSHOT_TIMEOUT_SECONDS", 120.0),
+            max_retries=_env_int("RTC_SCREENSHOT_MAX_RETRIES", 1),
+            language_preference=language_preference_from_env(),
+            detail_style=os.environ.get("RTC_SCREENSHOT_STYLE", "detailed"),
+            answer_provider="deepseek",
+            answer_model=answer_stack_ready.client.model if answer_stack_ready is not None else None,
+        )
+        app.state.screenshot_runtime = screenshot_runtime
         partial_enabled = os.environ.get("RTC_PARTIAL_ANSWER", "0").strip().lower() in (
             "1",
             "true",
@@ -229,6 +373,12 @@ def create_app(
         try:
             yield
         finally:
+            active_screenshot_runtime = getattr(app.state, "screenshot_runtime", None)
+            if active_screenshot_runtime is not None:
+                try:
+                    await active_screenshot_runtime.close()
+                except Exception:
+                    logger.exception("screenshot runtime close failed")
             if getattr(app.state, "answer_stack", None) is not None:
                 await app.state.answer_stack.close()
             await controller.shutdown()
@@ -262,6 +412,8 @@ def create_app(
     app.state.answer_runtime = None
     app.state.provisional_controller = None
     app.state.latency = latency
+    app.state.screenshot_latency = screenshot_latency
+    app.state.screenshot_runtime = None
     app.state.question_sources = {
         item.strip().lower()
         for item in os.environ.get("RTC_QUESTION_SOURCES", "loopback").split(",")
@@ -431,6 +583,14 @@ def create_app(
             "runtime": runtime.metrics() if runtime is not None else None,
             "provisional": provisional.metrics() if provisional is not None else None,
             "asr": coordinator.snapshot() if coordinator is not None else None,
+            "screenshot": {
+                "runtime": (
+                    app.state.screenshot_runtime.metrics()
+                    if getattr(app.state, "screenshot_runtime", None) is not None
+                    else None
+                ),
+                "latency": screenshot_latency.metrics(),
+            },
         }
 
     @app.post("/api/latency/client")
@@ -451,6 +611,220 @@ def create_app(
             request_id, received_at_ms=received, displayed_at_ms=displayed
         )
         return {"recorded": recorded}
+
+    def _require_screenshot_runtime() -> ScreenshotRuntime:
+        runtime = getattr(app.state, "screenshot_runtime", None)
+        if runtime is None:
+            raise HTTPException(status_code=503, detail="screenshot_runtime_unavailable")
+        return runtime
+
+    @app.get("/api/screenshot/config")
+    def screenshot_config(_: None = Depends(require_resume_token)) -> dict[str, Any]:
+        runtime = getattr(app.state, "screenshot_runtime", None)
+        runtime_metrics = runtime.metrics() if runtime is not None else None
+        payload = describe_screenshot_ai()
+        payload.update(
+            {
+                "languagePreference": language_preference_from_env(),
+                "detailStyle": os.environ.get("RTC_SCREENSHOT_STYLE", "detailed"),
+                "limits": {
+                    "maxImages": MAX_IMAGES,
+                    "maxImageBytes": MAX_IMAGE_BYTES,
+                    "maxTotalBytes": MAX_TOTAL_BYTES,
+                    "maxConcurrent": runtime_metrics["maxConcurrent"] if runtime_metrics else 3,
+                    "taskTimeoutSeconds": runtime_metrics["taskTimeoutSeconds"] if runtime_metrics else 120.0,
+                },
+                "runtime": runtime_metrics,
+            }
+        )
+        return payload
+
+    @app.post("/api/screenshot/analyze")
+    async def analyze_screenshot(
+        payload: dict[str, Any],
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        runtime = _require_screenshot_runtime()
+        try:
+            raw_request_id = payload.get("requestId")
+            if raw_request_id is not None and not isinstance(raw_request_id, str):
+                raise ScreenshotRuntimeError("invalid_request_id", "requestId 格式无效")
+            images = _parse_screenshot_images(payload.get("images"))
+            mode = str(payload.get("mode") or "region")
+            captured_at = _parse_screenshot_timestamp(payload.get("capturedAt"))
+            triggered_at = _parse_screenshot_timestamp(payload.get("triggeredAt"))
+            raw_preference = payload.get("languagePreference")
+            language_preference = (
+                str(raw_preference).strip()[:32]
+                if isinstance(raw_preference, str) and raw_preference.strip()
+                else None
+            )
+            style = payload.get("style")
+            request_id = await runtime.analyze(
+                images,
+                request_id=raw_request_id,
+                mode=mode,
+                captured_at=captured_at,
+                triggered_at=triggered_at,
+                language_preference=language_preference,
+                style=style,
+                force_vision=bool(payload.get("forceVision", False)),
+            )
+        except ScreenshotRuntimeError as exc:
+            raise _screenshot_http_error(exc) from exc
+        task = runtime.status(request_id)
+        return {"requestId": request_id, "state": task["state"] if task is not None else "preprocessing"}
+
+    @app.get("/api/screenshot/history")
+    def screenshot_history(
+        limit: int = 20,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        runtime = _require_screenshot_runtime()
+        return {"items": runtime.history(limit=limit)}
+
+    @app.delete("/api/screenshot/history")
+    def clear_screenshot_history(_: None = Depends(require_resume_token)) -> dict[str, Any]:
+        runtime = _require_screenshot_runtime()
+        return {"cleared": runtime.clear_history()}
+
+    @app.post("/api/screenshot/latency/client")
+    async def report_screenshot_latency(
+        payload: dict[str, Any],
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        request_id = str(payload.get("requestId") or "").strip()
+        if not request_id:
+            raise HTTPException(status_code=400, detail="request_id_required")
+        try:
+            received = payload.get("receivedAtMs")
+            displayed = payload.get("displayedAtMs")
+            received_value = float(received) if received is not None else None
+            displayed_value = float(displayed) if displayed is not None else None
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="invalid_timestamps") from None
+        if received_value is None and displayed_value is None:
+            raise HTTPException(status_code=400, detail="invalid_timestamps")
+        tracker: ScreenshotLatencyTracker = app.state.screenshot_latency
+        recorded = tracker.mark_client(
+            request_id, received_at_ms=received_value, displayed_at_ms=displayed_value
+        )
+        if not recorded:
+            raise HTTPException(status_code=404, detail="screenshot_task_not_found")
+        return {"recorded": True}
+
+    @app.post("/api/screenshot/{request_id}/cancel")
+    async def cancel_screenshot(
+        request_id: str,
+        payload: dict[str, Any] | None = None,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        runtime = _require_screenshot_runtime()
+        if runtime.status(request_id) is None:
+            raise HTTPException(status_code=404, detail="screenshot_not_found")
+        reason = "user_cancelled"
+        if isinstance(payload, dict) and isinstance(payload.get("reason"), str) and payload["reason"].strip():
+            reason = payload["reason"].strip()[:128]
+        cancelled = await runtime.cancel(request_id, reason=reason)
+        status = runtime.status(request_id)
+        return {
+            "cancelled": cancelled,
+            "state": status["state"] if status is not None else None,
+        }
+
+    @app.post("/api/screenshot/{request_id}/follow-up")
+    async def screenshot_follow_up(
+        request_id: str,
+        payload: dict[str, Any],
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        runtime = _require_screenshot_runtime()
+        question = payload.get("question")
+        if not isinstance(question, str):
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "question_required", "message": "请输入追问内容"},
+            )
+        raw_request_id = payload.get("requestId")
+        if raw_request_id is not None and not isinstance(raw_request_id, str):
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_request_id", "message": "requestId 格式无效"},
+            )
+        style = payload.get("style")
+        if style is not None and style not in ("detailed", "concise"):
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "unknown_style", "message": "不支持的截图回答风格"},
+            )
+        try:
+            child_id = await runtime.follow_up(
+                request_id,
+                question,
+                request_id=raw_request_id,
+                style=style,
+            )
+        except ScreenshotRuntimeError as exc:
+            raise _screenshot_http_error(exc) from exc
+        task = runtime.status(child_id)
+        return {
+            "requestId": child_id,
+            "parentRequestId": request_id,
+            "state": task["state"] if task is not None else "answering",
+        }
+
+    @app.post("/api/screenshot/{request_id}/regenerate")
+    async def regenerate_screenshot(
+        request_id: str,
+        payload: dict[str, Any] | None = None,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        runtime = _require_screenshot_runtime()
+        body = payload if isinstance(payload, dict) else {}
+        raw_request_id = body.get("requestId")
+        if raw_request_id is not None and not isinstance(raw_request_id, str):
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_request_id", "message": "requestId 格式无效"},
+            )
+        style = body.get("style")
+        if style is not None and style not in ("detailed", "concise"):
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "unknown_style", "message": "不支持的截图回答风格"},
+            )
+        raw_preference = body.get("languagePreference")
+        language_preference = (
+            str(raw_preference).strip()[:32]
+            if isinstance(raw_preference, str) and raw_preference.strip()
+            else None
+        )
+        try:
+            child_id = await runtime.regenerate(
+                request_id,
+                request_id=raw_request_id,
+                style=style,
+                language_preference=language_preference,
+            )
+        except ScreenshotRuntimeError as exc:
+            raise _screenshot_http_error(exc) from exc
+        task = runtime.status(child_id)
+        return {
+            "requestId": child_id,
+            "parentRequestId": request_id,
+            "state": task["state"] if task is not None else "answering",
+        }
+
+    @app.get("/api/screenshot/{request_id}")
+    def screenshot_status(
+        request_id: str,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        runtime = _require_screenshot_runtime()
+        task = runtime.status(request_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="screenshot_not_found")
+        return task
 
     @app.post("/api/answers/cancel")
     async def cancel_answer_legacy(payload: dict[str, Any], _: None = Depends(require_resume_token)) -> dict[str, bool]:
@@ -619,6 +993,11 @@ def create_app(
             ),
             "sessions": rows("SELECT * FROM meeting_sessions ORDER BY started_at"),
             "profile": profile.to_dict() if profile is not None else None,
+            "screenshotHistory": (
+                app.state.screenshot_runtime.history(limit=50)
+                if getattr(app.state, "screenshot_runtime", None) is not None
+                else []
+            ),
         }
 
     @app.delete("/api/data")
@@ -662,6 +1041,11 @@ def create_app(
         runtime = getattr(app.state, "answer_runtime", None)
         if runtime is not None and hasattr(runtime, "clear_all"):
             await runtime.clear_all()
+        screenshot_runtime = getattr(app.state, "screenshot_runtime", None)
+        if screenshot_runtime is not None:
+            await screenshot_runtime.clear_all()
+        if getattr(app.state, "screenshot_latency", None) is not None:
+            app.state.screenshot_latency.clear()
         handler = getattr(app.state, "transcript_handler", None)
         if handler is not None and handler.active:
             await handler.stop(reason="data_cleared")

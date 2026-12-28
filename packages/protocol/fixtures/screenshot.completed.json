@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "type": "screenshot.completed",
+  "eventId": "evt_a068951a62f84a719a98cf637cda3aa9",
+  "requestId": "req_c7a6ef876d2b47849950f837c2344b98",
+  "ts": 1763700005000,
+  "payload": {
+    "answer": "## 1. 题目理解\n使用哈希表。",
+    "finishReason": "stop",
+    "sequence": 2,
+    "language": "python",
+    "detailStyle": "detailed"
+  }
+}
