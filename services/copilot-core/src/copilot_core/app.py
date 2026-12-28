@@ -15,12 +15,14 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, WebSocket
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, UploadFile, WebSocket
 from fastapi.responses import JSONResponse
 
 from copilot_protocol import PROTOCOL_VERSION, event_to_wire, make_asr_status
+from copilot_protocol.models import CaptureStartPayload, LoopbackOptions, MicOptions
 
 from .answering import (
     AnswerEventPublisher,
@@ -31,7 +33,8 @@ from .answering import (
 )
 from .asr import AsrCoordinator, AsrProviderConfig, AsrRegistry, AsrStatusTracker
 from .audio import AudioHub
-from .capture import CaptureController
+from .audio.discovery import AudioDiscoveryService
+from .capture import AudioSourceManager, CaptureController, CaptureState, SourcePlanError
 from .config import AppConfig
 from .detection import QuestionEngine
 from .evaluation import EndToEndLatencyTracker
@@ -406,6 +409,14 @@ def create_app(
     app.state.roles = {}
     app.state.port = 0
     app.state.audio = AudioHub(config.audio)
+    app.state.audio_discovery = AudioDiscoveryService(
+        config.capture.sidecar_command,
+        logger=get_logger("copilot_core.audio_discovery"),
+    )
+    app.state.audio_sources = AudioSourceManager(
+        app.state.audio_discovery,
+        logger=get_logger("copilot_core.audio_sources"),
+    )
     app.state.detection = QuestionEngine()
     app.state.final_guard = FinalGuard()
     app.state.answer_publisher = AnswerEventPublisher()
@@ -501,6 +512,8 @@ def create_app(
         logger=get_logger("copilot_core.capture"),
         broadcast=broadcast,
         source_stats=lambda: app.state.audio.snapshot()["sources"],
+        source_manager=app.state.audio_sources,
+        audio_stats=lambda: app.state.audio.snapshot(),
         on_capture_start=on_capture_start,
         on_capture_stop=on_capture_stop,
     )
@@ -611,6 +624,97 @@ def create_app(
             request_id, received_at_ms=received, displayed_at_ms=displayed
         )
         return {"recorded": recorded}
+
+    # ------------------------------------------------------------ V2.2 音频来源管理
+
+    def _audio_snapshot_for_ui(base: dict[str, Any]) -> dict[str, Any]:
+        return app.state.audio_sources.decorate(
+            base,
+            controller.snapshot(),
+            app.state.audio.snapshot(),
+        )
+
+    def _audio_select_error(exc: SourcePlanError) -> HTTPException:
+        status_code = 404 if exc.code in ("source_not_found", "device_not_found") else 400
+        return HTTPException(status_code=status_code, detail={"code": exc.code, "message": exc.message})
+
+    @app.get("/api/audio/sources")
+    async def audio_sources(
+        refresh: bool = False,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        """发现 Windows 音频设备、应用音频会话、腾讯会议与进程级兼容性（带 TTL 缓存）。"""
+        snapshot = await app.state.audio_discovery.scan(force=refresh)
+        return _audio_snapshot_for_ui(snapshot)
+
+    @app.post("/api/audio/scan")
+    async def audio_scan(_: None = Depends(require_resume_token)) -> dict[str, Any]:
+        """强制重新扫描音频来源。"""
+        snapshot = await app.state.audio_discovery.scan(force=True)
+        return _audio_snapshot_for_ui(snapshot)
+
+    @app.post("/api/audio/select")
+    async def audio_select(
+        payload: Annotated[dict[str, Any] | None, Body()] = None,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        """设置采集策略/手动来源；不自动重启正在进行的采集。"""
+        payload = payload or {}
+        snapshot = await app.state.audio_discovery.scan()
+        capturing = controller.state in (CaptureState.STARTING, CaptureState.CAPTURING)
+        try:
+            await app.state.audio_sources.select(payload, snapshot=snapshot, capturing=capturing)
+        except SourcePlanError as exc:
+            raise _audio_select_error(exc) from exc
+        return _audio_snapshot_for_ui(snapshot)
+
+    @app.get("/api/audio/status")
+    async def audio_status(_: None = Depends(require_resume_token)) -> dict[str, Any]:
+        """实时采集状态、来源元数据、回退记录与音量/帧统计（不触发子进程扫描）。"""
+        return app.state.audio_sources.status(controller.snapshot(), app.state.audio.snapshot())
+
+    @app.post("/api/audio/switch")
+    async def audio_switch(
+        payload: Annotated[dict[str, Any] | None, Body()] = None,
+        _: None = Depends(require_resume_token),
+    ) -> dict[str, Any]:
+        """显式切换采集来源/模式：先完整停止旧会话，再按当前策略启动新会话。"""
+        payload = payload or {}
+        selection_payload = {
+            key: payload[key]
+            for key in ("policy", "sourceId", "processId", "deviceId")
+            if key in payload
+        }
+        snapshot = await app.state.audio_discovery.scan()
+        capturing = controller.state in (CaptureState.STARTING, CaptureState.CAPTURING)
+        if selection_payload:
+            try:
+                await app.state.audio_sources.select(selection_payload, snapshot=snapshot, capturing=capturing)
+            except SourcePlanError as exc:
+                raise _audio_select_error(exc) from exc
+
+        current = controller.snapshot()
+        request_mic = payload.get("mic") if isinstance(payload.get("mic"), dict) else {}
+        mic_enabled = (
+            request_mic["enabled"]
+            if isinstance(request_mic.get("enabled"), bool)
+            else bool(current.get("micEnabled", False))
+        )
+        mic_device_id = request_mic.get("deviceId") if isinstance(request_mic.get("deviceId"), str) else None
+        allow_fallback = payload.get("allowFallback") if isinstance(payload.get("allowFallback"), bool) else None
+        mic_options = (
+            MicOptions(enabled=mic_enabled, device_id=mic_device_id)
+            if mic_device_id
+            else MicOptions(enabled=mic_enabled)
+        )
+        start_payload = CaptureStartPayload(
+            loopback=LoopbackOptions(),
+            mic=mic_options,
+            allow_fallback=allow_fallback,
+        )
+        event = SimpleNamespace(request_id=None, payload=start_payload)
+        await controller.restart(event)
+        return _audio_snapshot_for_ui(snapshot)
 
     def _require_screenshot_runtime() -> ScreenshotRuntime:
         runtime = getattr(app.state, "screenshot_runtime", None)

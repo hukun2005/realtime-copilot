@@ -4,7 +4,7 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 
 ## 当前状态
 
-**Phase 1、Phase 2-A（音频协议）、Phase 2-B（WASAPI 采集）、Phase 2-C（采集控制面与安全）、P2-C.1 / P2-C.2（控制面加固）、P3 流式 ASR 运行时、P4 问题检测、P5 回答运行时（RAG → SSE → 答案事件）、V2.0 / V2.1 / V2.1.1 / V2.1.2 全部能力已完成并合并到 `main` 并有自动化测试。V2.2（快捷截图问答、OCR + 可配置 Vision、编程题六段式回答、语音/截图双模式任务隔离、悬浮窗双模式升级、性能与隐私治理）PR #65–#70 在分支链上按 PR1→PR6 拆分，尚未合并，未经授权不合并 PR、不发布安装包。** 功能完成度统一以 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 为准，V2.0 审计与分阶段计划见 [docs/AUDIT_V2.md](docs/AUDIT_V2.md)。
+**Phase 1、Phase 2-A（音频协议）、Phase 2-B（WASAPI 采集）、Phase 2-C（采集控制面与安全）、P2-C.1 / P2-C.2（控制面加固）、P3 流式 ASR 运行时、P4 问题检测、P5 回答运行时（RAG → SSE → 答案事件）、V2.0 / V2.1 / V2.1.1 / V2.1.2 全部能力已完成并合并到 `main` 并有自动化测试。V2.2 分为两块：截图问答 PR #65–#70（已合并到 `main`）；音频采集专项 PR #71–#74（Electron preload sandbox 修复、Windows 设备/应用/腾讯会议音频源发现、真实进程级 loopback 与回退、Core 来源管理 + Electron UI，按依赖栈拆分为分支，尚未合并，未经授权不合并 PR、不发布安装包）。真实腾讯会议会议语音（Level 4）与 60 分钟长稳未执行，不得宣称腾讯会议自动采集正式完成。** 功能完成度统一以 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) 为准，音频专项见 [docs/AUDIO_CAPTURE_V22.md](docs/AUDIO_CAPTURE_V22.md)，V2.0 审计与分阶段计划见 [docs/AUDIT_V2.md](docs/AUDIT_V2.md)。
 
 当前是可运行、可编译、可测试的跨语言工程：
 
@@ -41,7 +41,10 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 | LLM Review / 问答 | **TESTED（Mock）**：Answer Runtime + 后台 Review（不阻塞首段）+ RAG 注入 + SSE 流式 + 取消 + 答案事件协议 + 证据等级门禁/流式风险；真实 DeepSeek 非流式/Review PASS，真实流式 **BLOCKED**（无 Key） |
 | 30 分钟 ASR 联合测试 | **PASS**（真实 WASAPI + 连接复用 + 转写落库；TTS 音频） |
 | 60 分钟 ASR 联合测试 | **PASS**（双来源 + 连接复用 + 转写落库；TTS 音频，非真人双讲） |
-| 进程级 loopback（按进程采集） | 能力探测已实现；目标应用 **NOT_VERIFIED** |
+| Windows 音频设备/应用会话自动发现 | **TESTED + Windows 实机 Level 3**：完整设备模型（默认/全部/状态/可用性/格式）、`IMMNotificationClient` 热插拔监听、Audio Session→进程树映射、浏览器级归并；静态发现接口 `/api/audio/sources|scan|select|status` |
+| 腾讯会议音频源识别 | **TESTED + 实机发现（Level 3）**：进程名/路径/产品信息/父子关系/会话 PID 联合评分，区分 `NOT_FOUND/APP_FOUND/SESSION_FOUND/AUDIO_ACTIVE/CAPTURE_AVAILABLE/CAPTURING/DATA_RECEIVED/FAILED`；浏览器入会仅标记浏览器级；**真实会议语音 Level 4 NOT_RUN（BLOCKED）** |
+| 进程级 loopback（按进程采集） | **TESTED + Windows 实机 Level 3**：真实 `WasapiRecorderBuilder.WithProcessLoopback`（`BuildAsync`、进程树包含/排除、目标退出检测）；需 Windows 10 Build 20348+，不满足时明确原因并回退；tone-player 采集 199 帧/198 有声，隔离测试无关进程 149 帧/0 有声；腾讯会议真实入会采集 **Level 4 NOT_RUN** |
+| 音频来源管理与自动回退 | **TESTED + Windows 实机 Level 3**：策略 `auto/loopback_only/prefer_tencent_meeting/manual_app/manual_device`、显式切换先停旧再启新、进程退出自动回退系统回环（`fallbackHistory`）、并发 start 去重、generation 隔离、旧 sidecar 退出；30 分钟真实系统回环长稳见 `docs/reports/audio-soak-30m-loopback.json`，60 分钟 NOT_RUN |
 | ASR 评测数据集（合成 TTS） | **已建立**（P3.5；11 个样本，真实会议录音不入库） |
 | CER/WER 工具 | **已实现**（P3.5；含归一化、micro/macro、静音幻觉） |
 | Provider 对比（合成 TTS） | **PARTIAL**：Aliyun PASS（CER 12.54%）；Deepgram **NOT_RUN**（无 Key） |
@@ -65,6 +68,7 @@ Windows 实时 AI 会议助手：采集电脑输出音频（可选麦克风）�
 | 文档 | 内容 |
 |---|---|
 | [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) | **功能完成度统一入口**（NOT_STARTED / IN_PROGRESS / IMPLEMENTED / TESTED / VERIFIED / BLOCKED）与真实环境验证记录 |
+| [docs/AUDIO_CAPTURE_V22.md](docs/AUDIO_CAPTURE_V22.md) | V2.2 音频采集专项：原有能力审计、设备/应用/腾讯会议发现、进程级 loopback 与兼容性、策略/回退、测试矩阵（Level 1–4）、隐私与人工验收、已知未完成项 |
 | [docs/AUDIT_V2.md](docs/AUDIT_V2.md) | V2.0 全仓库审计：架构、重复功能、技术债、安全风险、测试覆盖、分阶段计划 |
 | [ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md) | 对 DeepSeek Harness 仓库的事实审查、可复用模块、风险与未知问题 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 目标架构：双模式、三进程、数据流、安全与隐私模型 |
@@ -86,6 +90,8 @@ scripts/e2e-audio.ps1    # 真实 Core + 真实 C# 客户端 60 秒音频帧传�
 scripts/capture-smoke.ps1 # 真实声卡 loopback 采集 + 电平校验（PASS/SKIP/FAIL，需音频设备）
 scripts/e2e-control.ps1 # 真实 Core + 真实 sidecar 的控制面端到端
 scripts/control_client.py # ui 角色驱动 capture.start/stop 的测试客户端
+scripts/e2e-audio-sources.ps1 # V2.2 真实音频源发现/进程级采集/回退/切换/释放端到端验证
+scripts/audio-soak.ps1   # V2.2 真实音频采集长稳测试（静音真实 WASAPI 流，输出 JSON 摘要）
 scripts/capture-stability.ps1 # 30 分钟稳定性采样与报告
 tools/capture-probe.ps1 # 机器可读诊断报告（系统/设备/参数/统计）
 tools/tone-player/       # 诊断工具：通过 WASAPI 播放测试音，仅供 capture-smoke 使用

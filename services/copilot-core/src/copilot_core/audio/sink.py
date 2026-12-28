@@ -6,6 +6,7 @@ Phase 2-B 起由 VAD/ASR 实现替换，接口保持不变。
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -31,6 +32,7 @@ class InMemoryAudioSink:
     bytes_received: int = 0
     last_frame_ts_ns: int | None = None
     last_source: str | None = None
+    last_frame_at: float | None = None
 
     def on_frame(self, frame: AudioFrame) -> None:
         """累计一帧，但不保留 PCM。"""
@@ -38,3 +40,4 @@ class InMemoryAudioSink:
         self.bytes_received += len(frame.payload)
         self.last_frame_ts_ns = frame.capture_ts_ns
         self.last_source = frame.source
+        self.last_frame_at = time.time()

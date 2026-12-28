@@ -28,15 +28,18 @@ function validFixtureNames(): string[] {
 
 describe('协议 fixtures', () => {
   it('至少覆盖全部 8 种事件', () => {
-    expect(validFixtureNames()).toHaveLength(EVENT_TYPES.length)
+    const covered = new Set(
+      validFixtureNames().map((name) => String((readJson(join(fixturesDir, name)) as { type?: unknown }).type)),
+    )
+    expect([...covered].sort()).toEqual([...EVENT_TYPES].sort())
   })
 
   it.each(validFixtureNames())('%s 通过校验且分类为 ok', (name) => {
-    const raw = readJson(join(fixturesDir, name))
+    const raw = readJson(join(fixturesDir, name)) as { type?: unknown }
     const result = classifyIncoming(raw)
     expect(result.kind).toBe('ok')
     if (result.kind === 'ok') {
-      expect(result.event.type).toBe(name.replace('.json', ''))
+      expect(result.event.type).toBe(raw.type)
     }
   })
 

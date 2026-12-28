@@ -395,6 +395,13 @@
         "code": {
           "type": "string",
           "maxLength": 64
+        },
+        "targetSourceId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
         }
       }
     },

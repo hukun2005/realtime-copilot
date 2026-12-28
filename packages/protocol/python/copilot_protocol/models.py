@@ -194,6 +194,9 @@ class AudioCaptureFallback(BaseModel):
     to_mode: Annotated[Literal['loopback', 'process', 'mic'], Field(alias='toMode')]
     reason: Annotated[str, Field(max_length=500)]
     code: Annotated[str, Field(max_length=64)]
+    target_source_id: Annotated[
+        str | None, Field(alias='targetSourceId', max_length=128)
+    ] = None
 
 
 class LoopbackOptions(BaseModel):

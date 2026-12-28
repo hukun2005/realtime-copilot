@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { AudioSelectRequest, AudioSourcesSnapshot, AudioSwitchRequest } from '../shared/audio'
 import type {
   AnswerEvent,
   AnswerLatencyReport,
@@ -11,12 +12,65 @@ import type {
 import type { CoreStatus } from '../shared/status'
 import type { OverlayCommand, OverlaySettings } from '../shared/overlay'
 import type { ScreenshotBridgeEvent, ScreenshotMode, ScreenshotRegion } from '../shared/screenshot'
-import {
-  isAllowedEventChannel,
-  isAllowedInvokeChannel,
-  type IpcEventChannel,
-  type IpcInvokeChannel,
-} from '../shared/ipc'
+import type { IpcEventChannel, IpcInvokeChannel } from '../shared/ipc'
+
+/**
+ * 运行时白名单必须内联：sandbox 模式下的 preload 不能 require 本地相对模块
+ * （否则 Electron 报 `module not found: ../shared/ipc`，导致 window.copilot 整体不可用）。
+ * 与 shared/ipc.ts 保持一致，由 preload-whitelist.test.ts 校验双向一致。
+ */
+const ALLOWED_INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
+  'copilot:snapshot',
+  'copilot:audio',
+  'copilot:reconnect',
+  'copilot:resumes',
+  'copilot:resume-upload',
+  'copilot:resume-activate',
+  'copilot:resume-delete',
+  'copilot:resume-project-update',
+  'copilot:capture-start',
+  'copilot:capture-stop',
+  'copilot:audio-sources',
+  'copilot:audio-scan',
+  'copilot:audio-select',
+  'copilot:audio-status',
+  'copilot:audio-switch',
+  'copilot:answer-cancel',
+  'copilot:overlay-settings',
+  'copilot:overlay-settings-update',
+  'copilot:answer-regenerate',
+  'copilot:answer-latency',
+  'copilot:screenshot-capture',
+  'copilot:screenshot-cancel',
+  'copilot:screenshot-region-submit',
+  'copilot:screenshot-region-cancel',
+  'copilot:screenshot-save',
+  'copilot:screenshot-clear',
+  'copilot:screenshot-history-clear',
+  'copilot:screenshot-analyze',
+  'copilot:screenshot-followup',
+  'copilot:screenshot-regenerate',
+  'copilot:screenshot-reanalyze',
+  'copilot:screenshot-forget',
+  'copilot:screenshot-latency',
+])
+
+const ALLOWED_EVENT_CHANNELS: ReadonlySet<string> = new Set<string>([
+  'copilot:overlay-command',
+  'copilot:overlay-settings',
+  'copilot:transcript-event',
+  'copilot:answer-event',
+  'copilot:core-status',
+  'copilot:screenshot-event',
+])
+
+function isAllowedInvokeChannel(channel: string): channel is IpcInvokeChannel {
+  return ALLOWED_INVOKE_CHANNELS.has(channel)
+}
+
+function isAllowedEventChannel(channel: string): channel is IpcEventChannel {
+  return ALLOWED_EVENT_CHANNELS.has(channel)
+}
 
 /** 固定白名单 invoke：任何不在 shared/ipc.ts 白名单内的通道都会被拒绝。 */
 function invoke<T>(channel: IpcInvokeChannel, ...args: unknown[]): Promise<T> {
@@ -60,6 +114,12 @@ const bridge: CopilotBridge = {
   startCapture: (options: CaptureOptions) =>
     invoke<Awaited<ReturnType<CopilotBridge['startCapture']>>>('copilot:capture-start', options),
   stopCapture: () => invoke<Awaited<ReturnType<CopilotBridge['stopCapture']>>>('copilot:capture-stop'),
+  audioSources: (refresh = false) => invoke<AudioSourcesSnapshot>('copilot:audio-sources', refresh),
+  scanAudioSources: () => invoke<AudioSourcesSnapshot>('copilot:audio-scan'),
+  selectAudioSource: (payload: AudioSelectRequest) => invoke<AudioSourcesSnapshot>('copilot:audio-select', payload),
+  audioCaptureStatus: () => invoke<AudioSourcesSnapshot>('copilot:audio-status'),
+  switchAudioCapture: (payload: AudioSwitchRequest = {}) =>
+    invoke<AudioSourcesSnapshot>('copilot:audio-switch', payload),
   cancelAnswer: (requestId: string) =>
     invoke<Awaited<ReturnType<CopilotBridge['cancelAnswer']>>>('copilot:answer-cancel', requestId),
   overlaySettings: () =>

@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "type": "audio.status",
+  "eventId": "evt_01JAY0000000000000000000H",
+  "ts": 1763700000060,
+  "payload": {
+    "state": "capturing",
+    "source": "loopback",
+    "deviceId": null,
+    "since": 1763700000000,
+    "error": null,
+    "captureSource": {
+      "sourceId": "tencent:4321",
+      "sourceType": "process_loopback",
+      "captureMode": "process_loopback",
+      "processId": 4321,
+      "processName": "WeMeetApp.exe",
+      "deviceId": null,
+      "deviceName": null,
+      "timestamp": 1763700000060,
+      "status": "capturing"
+    },
+    "fallback": {
+      "used": true,
+      "fromMode": "process",
+      "toMode": "loopback",
+      "reason": "目标进程已退出，已回退到系统回环",
+      "code": "process_exited",
+      "targetSourceId": "tencent:4321"
+    }
+  }
+}
