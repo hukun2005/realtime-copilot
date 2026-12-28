@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "type": "screenshot.state",
+  "eventId": "evt_cbf76597429b4ef5ba55bc1bf3e8e3e3",
+  "requestId": "req_6094c808d7914118b0a478a4ee808bb5",
+  "ts": 1763700005000,
+  "payload": {
+    "state": "answering",
+    "language": "python",
+    "attempt": 1,
+    "provider": "deepseek",
+    "model": "deepseek-chat"
+  }
+}

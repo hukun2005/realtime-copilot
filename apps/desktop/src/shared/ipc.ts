@@ -24,6 +24,8 @@ export const IPC_INVOKE_CHANNELS = [
   'copilot:screenshot-clear',
   'copilot:screenshot-analyze',
   'copilot:screenshot-followup',
+  'copilot:screenshot-regenerate',
+  'copilot:screenshot-latency',
 ] as const
 
 export const IPC_EVENT_CHANNELS = [

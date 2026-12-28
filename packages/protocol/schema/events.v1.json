@@ -1760,6 +1760,672 @@
           "$ref": "#/$defs/AnswerUnsubscribePayload"
         }
       }
+    },
+    "ScreenshotMode": {
+      "title": "ScreenshotMode",
+      "type": "string",
+      "enum": [
+        "fullscreen",
+        "display",
+        "region",
+        "follow_up"
+      ],
+      "description": "截图任务模式：三种捕获方式与基于截图上下文的追问。"
+    },
+    "ScreenshotState": {
+      "title": "ScreenshotState",
+      "type": "string",
+      "enum": [
+        "idle",
+        "capturing",
+        "preprocessing",
+        "recognizing",
+        "answering",
+        "completed",
+        "cancelled",
+        "failed",
+        "timeout"
+      ]
+    },
+    "ScreenshotCodeBlock": {
+      "title": "ScreenshotCodeBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "language",
+        "code"
+      ],
+      "properties": {
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 32
+        },
+        "code": {
+          "type": "string"
+        }
+      }
+    },
+    "ScreenshotTableBlock": {
+      "title": "ScreenshotTableBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "headers",
+        "rows"
+      ],
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        },
+        "headers": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        }
+      }
+    },
+    "ScreenshotDiagramBlock": {
+      "title": "ScreenshotDiagramBlock",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "description"
+      ],
+      "properties": {
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 32
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      }
+    },
+    "ScreenshotTimings": {
+      "title": "ScreenshotTimings",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ocrMs",
+        "visionMs"
+      ],
+      "properties": {
+        "ocrMs": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "visionMs": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "ScreenshotRecognition": {
+      "title": "ScreenshotRecognition",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "questionText",
+        "programmingLanguage",
+        "requirements",
+        "constraints",
+        "inputFormat",
+        "outputFormat",
+        "examples",
+        "codeBlocks",
+        "tables",
+        "diagrams",
+        "confidence",
+        "recognitionWarnings",
+        "source",
+        "uncertain",
+        "timings"
+      ],
+      "properties": {
+        "questionText": {
+          "type": "string"
+        },
+        "programmingLanguage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 32
+        },
+        "requirements": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "inputFormat": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4000
+        },
+        "outputFormat": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4000
+        },
+        "examples": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "codeBlocks": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/ScreenshotCodeBlock"
+          }
+        },
+        "tables": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/ScreenshotTableBlock"
+          }
+        },
+        "diagrams": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/ScreenshotDiagramBlock"
+          }
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "recognitionWarnings": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "uncertain": {
+          "type": "boolean"
+        },
+        "timings": {
+          "$ref": "#/$defs/ScreenshotTimings"
+        }
+      }
+    },
+    "ScreenshotStartedPayload": {
+      "title": "ScreenshotStartedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/ScreenshotMode"
+        },
+        "capturedAt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "triggeredAt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "imageCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parentRequestId": {
+          "$ref": "#/$defs/RequestId"
+        }
+      }
+    },
+    "ScreenshotStatePayload": {
+      "title": "ScreenshotStatePayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/ScreenshotState"
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 32
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      }
+    },
+    "ScreenshotRecognitionPayload": {
+      "title": "ScreenshotRecognitionPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recognition"
+      ],
+      "properties": {
+        "recognition": {
+          "$ref": "#/$defs/ScreenshotRecognition"
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        }
+      }
+    },
+    "ScreenshotDeltaPayload": {
+      "title": "ScreenshotDeltaPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "delta",
+        "sequence"
+      ],
+      "properties": {
+        "delta": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "ScreenshotCompletedPayload": {
+      "title": "ScreenshotCompletedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "answer",
+        "finishReason",
+        "sequence"
+      ],
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "finishReason": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 32
+        },
+        "detailStyle": {
+          "type": "string",
+          "enum": [
+            "detailed",
+            "concise"
+          ]
+        }
+      }
+    },
+    "ScreenshotCancelledPayload": {
+      "title": "ScreenshotCancelledPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "maxLength": 128
+        }
+      }
+    },
+    "ScreenshotFailedPayload": {
+      "title": "ScreenshotFailedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ScreenshotStartedEvent": {
+      "title": "ScreenshotStartedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "eventId",
+        "ts",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "type": {
+          "const": "screenshot.started"
+        },
+        "eventId": {
+          "$ref": "#/$defs/EventId"
+        },
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "ts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "payload": {
+          "$ref": "#/$defs/ScreenshotStartedPayload"
+        }
+      }
+    },
+    "ScreenshotStateEvent": {
+      "title": "ScreenshotStateEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "eventId",
+        "ts",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "type": {
+          "const": "screenshot.state"
+        },
+        "eventId": {
+          "$ref": "#/$defs/EventId"
+        },
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "ts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "payload": {
+          "$ref": "#/$defs/ScreenshotStatePayload"
+        }
+      }
+    },
+    "ScreenshotRecognitionEvent": {
+      "title": "ScreenshotRecognitionEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "eventId",
+        "ts",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "type": {
+          "const": "screenshot.recognition"
+        },
+        "eventId": {
+          "$ref": "#/$defs/EventId"
+        },
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "ts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "payload": {
+          "$ref": "#/$defs/ScreenshotRecognitionPayload"
+        }
+      }
+    },
+    "ScreenshotDeltaEvent": {
+      "title": "ScreenshotDeltaEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "eventId",
+        "ts",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "type": {
+          "const": "screenshot.delta"
+        },
+        "eventId": {
+          "$ref": "#/$defs/EventId"
+        },
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "ts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "payload": {
+          "$ref": "#/$defs/ScreenshotDeltaPayload"
+        }
+      }
+    },
+    "ScreenshotCompletedEvent": {
+      "title": "ScreenshotCompletedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "eventId",
+        "ts",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "type": {
+          "const": "screenshot.completed"
+        },
+        "eventId": {
+          "$ref": "#/$defs/EventId"
+        },
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "ts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "payload": {
+          "$ref": "#/$defs/ScreenshotCompletedPayload"
+        }
+      }
+    },
+    "ScreenshotCancelledEvent": {
+      "title": "ScreenshotCancelledEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "eventId",
+        "ts",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "type": {
+          "const": "screenshot.cancelled"
+        },
+        "eventId": {
+          "$ref": "#/$defs/EventId"
+        },
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "ts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "payload": {
+          "$ref": "#/$defs/ScreenshotCancelledPayload"
+        }
+      }
+    },
+    "ScreenshotFailedEvent": {
+      "title": "ScreenshotFailedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "eventId",
+        "ts",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "type": {
+          "const": "screenshot.failed"
+        },
+        "eventId": {
+          "$ref": "#/$defs/EventId"
+        },
+        "requestId": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "ts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "payload": {
+          "$ref": "#/$defs/ScreenshotFailedPayload"
+        }
+      }
     }
   },
   "oneOf": [
@@ -1825,6 +2491,27 @@
     },
     {
       "$ref": "#/$defs/AnswerUnsubscribeEvent"
+    },
+    {
+      "$ref": "#/$defs/ScreenshotStartedEvent"
+    },
+    {
+      "$ref": "#/$defs/ScreenshotStateEvent"
+    },
+    {
+      "$ref": "#/$defs/ScreenshotRecognitionEvent"
+    },
+    {
+      "$ref": "#/$defs/ScreenshotDeltaEvent"
+    },
+    {
+      "$ref": "#/$defs/ScreenshotCompletedEvent"
+    },
+    {
+      "$ref": "#/$defs/ScreenshotCancelledEvent"
+    },
+    {
+      "$ref": "#/$defs/ScreenshotFailedEvent"
     }
   ]
 }

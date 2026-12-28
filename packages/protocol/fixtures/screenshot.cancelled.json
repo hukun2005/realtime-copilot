@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "screenshot.cancelled",
+  "eventId": "evt_67e934e9edc5455ab8534c215bbbd100",
+  "requestId": "req_143a6753ce814e6bb571a47de69ee23e",
+  "ts": 1763700005000,
+  "payload": {
+    "reason": "user_cancelled"
+  }
+}

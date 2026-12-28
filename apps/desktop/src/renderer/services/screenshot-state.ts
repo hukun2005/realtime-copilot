@@ -7,14 +7,14 @@
 import {
   screenshotErrorMessage,
   isTerminalScreenshotState,
-  type ScreenshotDesktopEvent,
-  type ScreenshotMode,
+  type ScreenshotBridgeEvent,
   type ScreenshotState,
+  type ScreenshotTaskMode,
 } from '../../shared/screenshot'
 
 export interface ScreenshotView {
   requestId: string
-  mode: ScreenshotMode
+  mode: ScreenshotTaskMode
   state: ScreenshotState
   previewDataUrl: string | null
   imageCount: number
@@ -40,7 +40,7 @@ export interface ScreenshotEventLike {
   generation?: number
   payload?: unknown
   /** 桌面采集事件字段（与 Core 事件并存于同一联合类型）。 */
-  mode?: ScreenshotMode
+  mode?: ScreenshotTaskMode
   state?: ScreenshotState
   capture?: {
     previewDataUrl?: string
@@ -93,7 +93,7 @@ export class ScreenshotOverlayState {
     }
     if (event.type === 'screenshot.started') {
       if (existing) return false
-      const mode = typeof payload.mode === 'string' ? (payload.mode as ScreenshotMode) : 'region'
+      const mode = typeof payload.mode === 'string' ? (payload.mode as ScreenshotTaskMode) : 'region'
       this.createView(requestId, mode, 'preprocessing', now)
       return true
     }
@@ -161,7 +161,7 @@ export class ScreenshotOverlayState {
     }
   }
 
-  private createView(requestId: string, mode: ScreenshotMode, state: ScreenshotState, now: number): void {
+  private createView(requestId: string, mode: ScreenshotTaskMode, state: ScreenshotState, now: number): void {
     const view: ScreenshotView = {
       requestId,
       mode,
@@ -247,4 +247,4 @@ export class ScreenshotOverlayState {
   }
 }
 
-export type { ScreenshotDesktopEvent }
+export type { ScreenshotBridgeEvent }

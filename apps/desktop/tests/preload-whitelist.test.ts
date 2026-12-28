@@ -24,6 +24,9 @@ describe('preload IPC whitelist (V2.2)', () => {
     expect(preloadChannels).toContain('copilot:screenshot-region-submit')
     expect(preloadChannels).toContain('copilot:screenshot-region-cancel')
     expect(preloadChannels).toContain('copilot:screenshot-event')
+    expect(preloadChannels).toContain('copilot:screenshot-followup')
+    expect(preloadChannels).toContain('copilot:screenshot-regenerate')
+    expect(preloadChannels).toContain('copilot:screenshot-latency')
   })
 
   it('main process handlers only use whitelisted invoke channels', () => {

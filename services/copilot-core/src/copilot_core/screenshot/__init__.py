@@ -6,6 +6,7 @@ from .factory import (
     build_vision_provider,
     describe_screenshot_ai,
 )
+from .latency import ScreenshotLatencyTracker
 from .models import (
     ALLOWED_IMAGE_MIME_TYPES,
     MAX_IMAGE_BYTES,
@@ -42,6 +43,7 @@ from .programming import (
     resolve_target_language,
     supported_language,
 )
+from .protocol import to_protocol_event
 from .recognizer import (
     LANGUAGE_ALIASES,
     ProblemRecognizer,
@@ -51,6 +53,15 @@ from .recognizer import (
     normalize_language,
     parse_vision_payload,
     result_from_ocr,
+)
+from .runtime import (
+    SCREENSHOT_MODES,
+    TERMINAL_STATES,
+    ScreenshotBusyError,
+    ScreenshotEvent,
+    ScreenshotRuntime,
+    ScreenshotRuntimeError,
+    ScreenshotState,
 )
 from .vision import (
     VISION_PRIVACY_NOTICE,
@@ -72,8 +83,10 @@ __all__ = [
     "MAX_IMAGES",
     "MAX_IMAGE_BYTES",
     "MAX_TOTAL_BYTES",
+    "SCREENSHOT_MODES",
     "SECTION_KEYS",
     "SUPPORTED_PROGRAMMING_LANGUAGES",
+    "TERMINAL_STATES",
     "VISION_PRIVACY_NOTICE",
     "CodeBlock",
     "DiagramBlock",
@@ -92,7 +105,13 @@ __all__ = [
     "RecognitionError",
     "RecognitionResult",
     "ScreenshotAnswerContext",
+    "ScreenshotBusyError",
+    "ScreenshotEvent",
     "ScreenshotImage",
+    "ScreenshotLatencyTracker",
+    "ScreenshotRuntime",
+    "ScreenshotRuntimeError",
+    "ScreenshotState",
     "TableBlock",
     "TextStreamFn",
     "VisionConfig",
@@ -119,5 +138,6 @@ __all__ = [
     "resolve_target_language",
     "result_from_ocr",
     "supported_language",
+    "to_protocol_event",
     "validate_screenshot_images",
 ]

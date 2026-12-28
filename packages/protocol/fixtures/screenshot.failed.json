@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "screenshot.failed",
+  "eventId": "evt_bfccb247d9604059b040e44899dbed09",
+  "requestId": "req_f2b92114e6324f6ba411b5f578fb64b8",
+  "ts": 1763700005000,
+  "payload": {
+    "code": "timeout",
+    "message": "识别超时，请稍后重试",
+    "retryable": true
+  }
+}
