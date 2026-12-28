@@ -1,4 +1,6 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, net, protocol, screen } from 'electron'
+import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, net, protocol, screen } from 'electron'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { AnswerStatus, AudioStatus, CoreStatus, DesktopSnapshot, RuntimeSummary } from '../shared/status'
@@ -12,7 +14,24 @@ import type {
   TranscriptEvent,
 } from '../shared/bridge'
 import type { OverlayAction, OverlayCommand, OverlaySettings } from '../shared/overlay'
+import {
+  SCREENSHOT_CAPTURE_TIMEOUT_MS,
+  SCREENSHOT_REGION_TIMEOUT_MS,
+  SCREENSHOT_TEMP_MAX_AGE_MS,
+  isScreenshotMode,
+  screenshotErrorMessage,
+  type ScreenshotDesktopEvent,
+  type ScreenshotDisplay,
+  type ScreenshotMode,
+  type ScreenshotRegion,
+} from '../shared/screenshot'
 import { CoreConnection } from './core-connection'
+import {
+  ScreenshotCancelledError,
+  ScreenshotCaptureService,
+  ScreenshotError,
+  type ScreenshotCaptureDeps,
+} from './screenshot-capture'
 import { readRuntimeFile, resolveRuntimePath, type RuntimeFile } from './runtime-file'
 import { OverlaySettingsStore } from './overlay-settings'
 import { registerOverlayShortcuts, type ShortcutFailure } from './shortcut-registry'
@@ -50,6 +69,15 @@ let rendererLoaded = false
 let smokeFinished = false
 let isQuitting = false
 let unsubscribeAnswer: (() => void) | null = null
+let screenshotService: ScreenshotCaptureService | null = null
+const activeScreenshots = new Map<string, { controller: AbortController; mode: ScreenshotMode }>()
+const MAX_CONCURRENT_SCREENSHOTS = 3
+let pendingRegion: {
+  window: BrowserWindow
+  displayId: number
+  finish: (region: ScreenshotRegion | null) => void
+  timer: NodeJS.Timeout
+} | null = null
 
 function summarizeRuntime(): RuntimeSummary {
   return {
@@ -211,6 +239,269 @@ async function updateResumeProject(id: string, patch: ResumeProjectPatch): Promi
   })
 }
 
+// ---------------------------------------------------------------------------
+// V2.2 截图采集：临时目录、区域选择窗口、状态事件与快捷键入口
+// ---------------------------------------------------------------------------
+
+function screenshotTempDirectory(): string {
+  return join(app.getPath('temp'), 'realtime-copilot', 'screenshots')
+}
+
+function cleanupExpiredScreenshots(now = Date.now()): number {
+  const directory = screenshotTempDirectory()
+  let removed = 0
+  try {
+    for (const name of readdirSync(directory)) {
+      const file = join(directory, name)
+      try {
+        if (now - statSync(file).mtimeMs > SCREENSHOT_TEMP_MAX_AGE_MS) {
+          rmSync(file, { force: true })
+          removed += 1
+        }
+      } catch {
+        // 忽略单个过期临时文件清理失败，不阻断启动
+      }
+    }
+  } catch {
+    return removed
+  }
+  return removed
+}
+
+function clearScreenshotTempFiles(): number {
+  const directory = screenshotTempDirectory()
+  let removed = 0
+  try {
+    for (const name of readdirSync(directory)) {
+      try {
+        rmSync(join(directory, name), { force: true })
+        removed += 1
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    return removed
+  }
+  return removed
+}
+
+async function storeScreenshotTemp(data: Buffer, extension: string): Promise<string> {
+  const directory = screenshotTempDirectory()
+  mkdirSync(directory, { recursive: true })
+  const target = join(directory, `shot_${randomUUID().replace(/-/g, '')}.${extension === 'jpg' ? 'jpg' : 'png'}`)
+  writeFileSync(target, data, { mode: 0o600 })
+  return target
+}
+
+function toScreenshotDisplays(): ScreenshotDisplay[] {
+  const primaryId = screen.getPrimaryDisplay().id
+  return screen.getAllDisplays().map((display) => ({
+    id: display.id,
+    x: display.bounds.x,
+    y: display.bounds.y,
+    width: display.bounds.width,
+    height: display.bounds.height,
+    scaleFactor: display.scaleFactor,
+    primary: display.id === primaryId,
+    label: display.label,
+  }))
+}
+
+function emitScreenshotEvent(event: ScreenshotDesktopEvent): void {
+  broadcast('copilot:screenshot-event', event)
+}
+
+function closePendingRegion(region: ScreenshotRegion | null): void {
+  const pending = pendingRegion
+  if (!pending) return
+  pendingRegion = null
+  clearTimeout(pending.timer)
+  if (!pending.window.isDestroyed()) {
+    pending.window.close()
+  }
+  pending.finish(region)
+}
+
+function openRegionSelector(display: ScreenshotDisplay, signal: AbortSignal): Promise<ScreenshotRegion | null> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(null)
+      return
+    }
+    if (pendingRegion) closePendingRegion(null)
+    const window = new BrowserWindow({
+      x: display.x,
+      y: display.y,
+      width: display.width,
+      height: display.height,
+      show: false,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      title: 'RealTime Copilot Region Select',
+      webPreferences: {
+        preload: join(__dirname, '..', 'preload', 'preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+    window.setAlwaysOnTop(true, 'screen-saver')
+    window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    const timer = setTimeout(() => {
+      if (pendingRegion?.window === window) closePendingRegion(null)
+    }, SCREENSHOT_REGION_TIMEOUT_MS)
+    const onAbort = (): void => {
+      if (pendingRegion?.window === window) closePendingRegion(null)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    pendingRegion = {
+      window,
+      displayId: display.id,
+      timer,
+      finish: (region) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(region)
+      },
+    }
+    window.on('closed', () => {
+      if (pendingRegion?.window === window) {
+        const pending = pendingRegion
+        pendingRegion = null
+        clearTimeout(pending.timer)
+        pending.finish(null)
+      }
+    })
+    void window.loadURL(`${RENDERER_ORIGIN}region.html?displayId=${display.id}`)
+    window.once('ready-to-show', () => {
+      if (!window.isDestroyed()) {
+        window.show()
+        window.focus()
+      }
+    })
+  })
+}
+
+function getScreenshotService(): ScreenshotCaptureService {
+  if (screenshotService) return screenshotService
+  const deps: ScreenshotCaptureDeps = {
+    listDisplays: () => toScreenshotDisplays(),
+    cursorPoint: () => screen.getCursorScreenPoint(),
+    getSources: async ({ width, height }) => {
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width, height },
+      })
+      return sources.map((source) => ({
+        id: source.id,
+        display_id: source.display_id,
+        thumbnail: source.thumbnail,
+      }))
+    },
+    selectRegion: (display, signal) => openRegionSelector(display, signal),
+    storeTemp: storeScreenshotTemp,
+    now: () => Date.now(),
+    newId: () => `req_${randomUUID().replace(/-/g, '')}`,
+  }
+  screenshotService = new ScreenshotCaptureService(deps)
+  return screenshotService
+}
+
+function startScreenshotCapture(modeInput: ScreenshotMode): { requestId: string } {
+  const mode: ScreenshotMode = isScreenshotMode(modeInput)
+    ? modeInput
+    : (settingsStore?.get().screenshotMode ?? 'region')
+  const requestId = `req_${randomUUID().replace(/-/g, '')}`
+  const startedAt = Date.now()
+  emitScreenshotEvent({ type: 'capture.started', requestId, mode, ts: startedAt })
+  if (activeScreenshots.size >= MAX_CONCURRENT_SCREENSHOTS) {
+    emitScreenshotEvent({
+      type: 'capture.failed',
+      requestId,
+      code: 'capture_busy',
+      message: screenshotErrorMessage('capture_busy'),
+      ts: Date.now(),
+    })
+    return { requestId }
+  }
+  const controller = new AbortController()
+  activeScreenshots.set(requestId, { controller, mode })
+  let timedOut = false
+  const timeoutMs = mode === 'region' ? SCREENSHOT_REGION_TIMEOUT_MS + 5000 : SCREENSHOT_CAPTURE_TIMEOUT_MS
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  emitScreenshotEvent({ type: 'capture.state', requestId, state: 'capturing', ts: Date.now() })
+  void (async () => {
+    try {
+      const capture = await getScreenshotService().capture(mode, controller.signal, requestId)
+      emitScreenshotEvent({ type: 'capture.completed', requestId, mode, capture, ts: Date.now() })
+    } catch (error) {
+      if (error instanceof ScreenshotCancelledError || controller.signal.aborted) {
+        if (timedOut) {
+          emitScreenshotEvent({
+            type: 'capture.failed',
+            requestId,
+            code: 'timeout',
+            message: screenshotErrorMessage('timeout'),
+            ts: Date.now(),
+          })
+        } else {
+          emitScreenshotEvent({ type: 'capture.cancelled', requestId, reason: 'cancelled', ts: Date.now() })
+        }
+      } else if (error instanceof ScreenshotError) {
+        emitScreenshotEvent({
+          type: 'capture.failed',
+          requestId,
+          code: error.code,
+          message: error.message || screenshotErrorMessage(error.code),
+          ts: Date.now(),
+        })
+      } else {
+        emitScreenshotEvent({
+          type: 'capture.failed',
+          requestId,
+          code: 'capture_failed',
+          message: screenshotErrorMessage('capture_failed'),
+          ts: Date.now(),
+        })
+      }
+    } finally {
+      clearTimeout(timer)
+      activeScreenshots.delete(requestId)
+    }
+  })()
+  return { requestId }
+}
+
+function cancelScreenshot(requestId?: string): boolean {
+  if (requestId) {
+    const task = activeScreenshots.get(requestId)
+    if (!task) return false
+    task.controller.abort()
+    return true
+  }
+  let cancelled = false
+  for (const task of activeScreenshots.values()) {
+    task.controller.abort()
+    cancelled = true
+  }
+  if (pendingRegion) {
+    closePendingRegion(null)
+    cancelled = true
+  }
+  return cancelled
+}
+
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
     width: 760,
@@ -350,6 +641,10 @@ function applyShortcuts(settings: OverlaySettings): void {
     'cycle-style': () => sendAction('cycle-style'),
     shorter: () => sendAction('shorter'),
     detailed: () => sendAction('detailed'),
+    screenshot: () => {
+      const mode = settingsStore?.get().screenshotMode ?? 'region'
+      startScreenshotCapture(mode)
+    },
   })
   disposeShortcuts = registration.dispose
   pendingShortcutFailures = registration.failed.map((item) => ({ action: item.action, accelerator: item.accelerator }))
@@ -379,6 +674,32 @@ function registerIpc(): void {
   ipcMain.handle('copilot:answer-latency', (_event, report: AnswerLatencyReport) =>
     reportAnswerLatency(report),
   )
+  ipcMain.handle('copilot:screenshot-capture', (_event, mode: unknown) =>
+    startScreenshotCapture(isScreenshotMode(mode) ? mode : (settingsStore?.get().screenshotMode ?? 'region')),
+  )
+  ipcMain.handle('copilot:screenshot-cancel', (_event, requestId?: string) => cancelScreenshot(requestId))
+  ipcMain.handle('copilot:screenshot-region-submit', (_event, region: ScreenshotRegion) => {
+    if (!pendingRegion || !region || typeof region !== 'object') return
+    const valid =
+      region.displayId === pendingRegion.displayId &&
+      [region.x, region.y, region.width, region.height].every(
+        (value) => typeof value === 'number' && Number.isFinite(value),
+      ) &&
+      region.width > 0 &&
+      region.height > 0
+    if (!valid) return
+    closePendingRegion({
+      displayId: region.displayId,
+      x: region.x,
+      y: region.y,
+      width: region.width,
+      height: region.height,
+    })
+  })
+  ipcMain.handle('copilot:screenshot-region-cancel', () => {
+    closePendingRegion(null)
+  })
+  ipcMain.handle('copilot:screenshot-clear', () => ({ cleared: clearScreenshotTempFiles() }))
   ipcMain.handle('copilot:overlay-settings', () => settingsStore?.get() ?? null)
   ipcMain.handle('copilot:overlay-settings-update', (_event, patch: Partial<OverlaySettings>) => {
     if (!settingsStore) {
@@ -437,6 +758,7 @@ function startSmokeWatchdog(): void {
 
 void app.whenReady().then(async () => {
   registerRendererProtocol()
+  cleanupExpiredScreenshots()
   runtime = readRuntimeFile()
   connection.setRuntime(runtime)
   settingsStore = new OverlaySettingsStore(join(app.getPath('userData'), 'overlay-settings.json'))
@@ -509,6 +831,11 @@ app.on('before-quit', () => {
     clearTimeout(boundsTimer)
     boundsTimer = null
   }
+  for (const task of activeScreenshots.values()) {
+    task.controller.abort()
+  }
+  activeScreenshots.clear()
+  closePendingRegion(null)
   disposeShortcuts?.()
   disposeShortcuts = null
 })

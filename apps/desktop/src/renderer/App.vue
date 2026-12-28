@@ -50,6 +50,7 @@ const SHORTCUT_LABELS: Record<OverlayAction, string> = {
   cancel: '取消生成',
   regenerate: '重新生成',
   'cycle-style': '切换回答风格',
+  screenshot: '快捷截图问答',
   shorter: '简短回答',
   detailed: '详细回答',
 }
