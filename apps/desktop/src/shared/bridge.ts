@@ -1,4 +1,5 @@
 import type { EventOf } from '@realtime-copilot/protocol'
+import type { AudioSelectRequest, AudioSourcesSnapshot, AudioSwitchRequest } from './audio'
 import type { AudioStatus, CoreStatus, DesktopSnapshot } from './status'
 import type { OverlayCommand, OverlaySettings } from './overlay'
 import type {
@@ -87,6 +88,16 @@ export interface CopilotBridge {
   startCapture(options: CaptureOptions): Promise<void>
   /** 停止采集。 */
   stopCapture(): Promise<void>
+  /** V2.2：读取音频设备/应用会话/腾讯会议发现结果与当前采集状态（refresh=true 强制重新扫描）。 */
+  audioSources(refresh?: boolean): Promise<AudioSourcesSnapshot>
+  /** V2.2：强制重新扫描 Windows 音频来源。 */
+  scanAudioSources(): Promise<AudioSourcesSnapshot>
+  /** V2.2：设置采集策略或手动来源；不会自动重启正在进行的采集。 */
+  selectAudioSource(payload: AudioSelectRequest): Promise<AudioSourcesSnapshot>
+  /** V2.2：读取实时采集状态、音量与帧统计（不触发子进程扫描）。 */
+  audioCaptureStatus(): Promise<AudioSourcesSnapshot>
+  /** V2.2：显式切换采集来源/模式（先停止旧会话再按当前策略启动）。 */
+  switchAudioCapture(payload?: AudioSwitchRequest): Promise<AudioSourcesSnapshot>
   /** 取消一个答案请求；不影响采集。 */
   cancelAnswer(requestId: string): Promise<boolean>
   /** 简历列表；不含 Token。 */

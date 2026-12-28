@@ -4,6 +4,7 @@ import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync }
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { AnswerStatus, AudioStatus, CoreStatus, DesktopSnapshot, RuntimeSummary } from '../shared/status'
+import type { AudioSelectRequest, AudioSourcesSnapshot, AudioSwitchRequest } from '../shared/audio'
 import type {
   AnswerEvent,
   AnswerLatencyReport,
@@ -241,6 +242,57 @@ async function reportAnswerLatency(report: AnswerLatencyReport): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(report),
   })
+}
+
+async function audioCorePost<T>(path: string, payload: unknown): Promise<T> {
+  const response = await coreFetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload ?? {}),
+  })
+  if (!response.ok) {
+    let message = `Core API ${path} returned ${response.status}`
+    try {
+      const body = (await response.json()) as { detail?: unknown }
+      const detail = body?.detail
+      if (typeof detail === 'string') {
+        message = detail
+      } else if (detail && typeof detail === 'object') {
+        const record = detail as Record<string, unknown>
+        const text =
+          typeof record.message === 'string'
+            ? record.message
+            : typeof record.code === 'string'
+              ? record.code
+              : ''
+        if (text) message = text
+      }
+    } catch {
+      // 响应体不是 JSON 时使用 HTTP 状态信息。
+    }
+    throw new Error(message)
+  }
+  return (await response.json()) as T
+}
+
+async function getAudioSources(refresh = false): Promise<AudioSourcesSnapshot> {
+  return coreApi<AudioSourcesSnapshot>(`/api/audio/sources${refresh ? '?refresh=true' : ''}`)
+}
+
+async function scanAudioSources(): Promise<AudioSourcesSnapshot> {
+  return coreApi<AudioSourcesSnapshot>('/api/audio/scan', { method: 'POST' })
+}
+
+async function selectAudioSource(payload: AudioSelectRequest): Promise<AudioSourcesSnapshot> {
+  return audioCorePost<AudioSourcesSnapshot>('/api/audio/select', payload)
+}
+
+async function getAudioCaptureStatus(): Promise<AudioSourcesSnapshot> {
+  return coreApi<AudioSourcesSnapshot>('/api/audio/status')
+}
+
+async function switchAudioCapture(payload: AudioSwitchRequest = {}): Promise<AudioSourcesSnapshot> {
+  return audioCorePost<AudioSourcesSnapshot>('/api/audio/switch', payload)
 }
 
 async function screenshotCoreAction<T>(path: string, payload: unknown): Promise<T> {
@@ -941,6 +993,15 @@ function registerIpc(): void {
   ipcMain.handle('copilot:resume-project-update', (_event, id: string, patch: ResumeProjectPatch) => updateResumeProject(id, patch))
   ipcMain.handle('copilot:capture-start', (_event, options: CaptureOptions) => connection.startCapture(options))
   ipcMain.handle('copilot:capture-stop', () => connection.stopCapture())
+  ipcMain.handle('copilot:audio-sources', (_event, refresh?: boolean) => getAudioSources(Boolean(refresh)))
+  ipcMain.handle('copilot:audio-scan', () => scanAudioSources())
+  ipcMain.handle('copilot:audio-select', (_event, payload: AudioSelectRequest) =>
+    selectAudioSource(payload ?? {}),
+  )
+  ipcMain.handle('copilot:audio-status', () => getAudioCaptureStatus())
+  ipcMain.handle('copilot:audio-switch', (_event, payload: AudioSwitchRequest) =>
+    switchAudioCapture(payload ?? {}),
+  )
   ipcMain.handle('copilot:answer-cancel', (_event, requestId: string) => cancelAnswer(requestId))
   ipcMain.handle('copilot:answer-regenerate', (_event, requestId: string, style?: string) =>
     regenerateAnswer(requestId, style),

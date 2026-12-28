@@ -11,6 +11,22 @@ import {
   OPACITY_MIN,
   OVERLAY_ACTIONS,
 } from '../shared/overlay'
+import {
+  AUDIO_POLICY_OPTIONS,
+  captureModeLabel,
+  captureStateLabel,
+  captureStateTone,
+  describePrivacy,
+  errorMessageFromUnknown,
+  formatClock,
+  formatDbfs,
+  levelPercentFromDbfs,
+  tencentStateLabel,
+  tencentStateTone,
+  type AudioPolicy,
+  type AudioSelectRequest,
+  type AudioSourcesSnapshot,
+} from '../shared/audio'
 import { AnswerStore, type AnswerSessionState } from './services/answer-store'
 import { StatusPoller } from './services/status-poller'
 
@@ -38,6 +54,17 @@ const captureError = ref<string | null>(null)
 const overlaySettings = ref<OverlaySettings | null>(null)
 const shortcutDraft = ref<Record<OverlayAction, string>>({} as Record<OverlayAction, string>)
 const settingsNotice = ref<string | null>(null)
+const audioSources = ref<AudioSourcesSnapshot | null>(null)
+const audioSourcesError = ref<string | null>(null)
+const audioNotice = ref<string | null>(null)
+const audioBusy = ref<string | null>(null)
+const audioDiagnosticsOpen = ref(false)
+const audioPolicyDraft = ref<AudioPolicy>('auto')
+const audioManualSourceId = ref('')
+const audioManualDeviceId = ref('')
+const audioAllowFallback = ref(true)
+let audioSourcesTimer: ReturnType<typeof setInterval> | undefined
+let audioStatusTimer: ReturnType<typeof setInterval> | undefined
 let unsubscribeTranscript: (() => void) | undefined
 let unsubscribeAnswer: (() => void) | undefined
 let unsubscribeSettings: (() => void) | undefined
@@ -171,6 +198,10 @@ async function startCapture(): Promise<void> {
   captureError.value = null
   try {
     await window.copilot.startCapture({ loopback: true, mic: micEnabled.value })
+    void refreshAudioStatus()
+    window.setTimeout(() => {
+      void refreshAudioStatus()
+    }, 800)
   } catch (cause) {
     captureError.value = cause instanceof Error ? cause.message : String(cause)
   }
@@ -180,8 +211,165 @@ async function stopCapture(): Promise<void> {
   captureError.value = null
   try {
     await window.copilot.stopCapture()
+    void refreshAudioStatus()
+    window.setTimeout(() => {
+      void refreshAudioStatus()
+    }, 500)
   } catch (cause) {
     captureError.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+const audioCapture = computed(() => audioSources.value?.capture ?? null)
+const audioTencent = computed(() => audioSources.value?.tencentMeeting ?? null)
+const audioPrivacy = computed(() => describePrivacy(audioSources.value))
+const audioApplications = computed(() => audioSources.value?.applications ?? [])
+const audioPlaybackDevices = computed(() =>
+  (audioSources.value?.devices ?? []).filter((device) => device.direction === 'playback' && device.isAvailable),
+)
+const audioCaptureModeLabel = computed(() =>
+  captureModeLabel(audioCapture.value?.captureSource?.captureMode ?? audioCapture.value?.mode),
+)
+const audioCaptureSourceName = computed(() => {
+  const capture = audioCapture.value
+  if (!capture) return '—'
+  const source = capture.captureSource ?? capture.requestedSource
+  if (!source) return '—'
+  const sourceType = source.sourceType ?? ''
+  if (sourceType.includes('process') || sourceType === 'browser_level') {
+    return source.processName || (source.processId ? `进程 #${source.processId}` : '—')
+  }
+  return source.deviceName || source.deviceId || 'Windows 默认播放设备'
+})
+const audioCaptureActive = computed(() =>
+  ['starting', 'capturing', 'stopping'].includes(audioCapture.value?.state ?? ''),
+)
+const audioLevelPercent = computed(() => levelPercentFromDbfs(audioSources.value?.audio?.lastPeakDbfs))
+const audioPolicyHint = computed(
+  () => AUDIO_POLICY_OPTIONS.find((option) => option.value === audioPolicyDraft.value)?.hint ?? '',
+)
+const audioDiagnostics = computed(() => ({
+  discovery: audioSources.value?.discovery,
+  processLoopback: audioSources.value?.processLoopback,
+  tencentMeeting: audioTencent.value,
+  browser: audioSources.value?.browser,
+  capture: audioCapture.value,
+  selection: audioSources.value?.selection,
+  lastPlan: audioSources.value?.lastPlan,
+  fallbackHistory: audioSources.value?.fallbackHistory,
+  warnings: audioSources.value?.warnings,
+}))
+
+function applyAudioSources(next: AudioSourcesSnapshot, syncDrafts = true): void {
+  audioSources.value = next
+  audioSourcesError.value = null
+  if (!syncDrafts) return
+  audioPolicyDraft.value = next.selection.policy
+  if (next.selection.manualSourceId) {
+    audioManualSourceId.value = next.selection.manualSourceId
+  } else if (!audioManualSourceId.value && next.applications.length > 0) {
+    audioManualSourceId.value = next.applications[0]!.sourceId
+  }
+  if (next.selection.manualDeviceId) {
+    audioManualDeviceId.value = next.selection.manualDeviceId
+  } else if (!audioManualDeviceId.value) {
+    const preferred =
+      next.devices.find((device) => device.direction === 'playback' && device.isDefault && device.isAvailable) ??
+      next.devices.find((device) => device.direction === 'playback' && device.isAvailable)
+    if (preferred) audioManualDeviceId.value = preferred.deviceId
+  }
+}
+
+async function refreshAudioSources(force = false): Promise<void> {
+  if (audioBusy.value) return
+  audioBusy.value = 'sources'
+  try {
+    applyAudioSources(await window.copilot.audioSources(force), true)
+  } catch (cause) {
+    audioSourcesError.value = errorMessageFromUnknown(cause)
+  } finally {
+    audioBusy.value = null
+  }
+}
+
+async function refreshAudioStatus(): Promise<void> {
+  if (audioBusy.value) return
+  try {
+    applyAudioSources(await window.copilot.audioCaptureStatus(), false)
+  } catch (cause) {
+    audioSourcesError.value = errorMessageFromUnknown(cause)
+  }
+}
+
+async function scanAudioSources(): Promise<void> {
+  if (audioBusy.value) return
+  audioBusy.value = 'scan'
+  audioNotice.value = null
+  try {
+    const next = await window.copilot.scanAudioSources()
+    applyAudioSources(next, true)
+    audioNotice.value = `扫描完成（${next.discovery.durationMs ?? 0} ms）`
+  } catch (cause) {
+    audioSourcesError.value = errorMessageFromUnknown(cause)
+  } finally {
+    audioBusy.value = null
+  }
+}
+
+function buildSelectionRequest(): AudioSelectRequest {
+  const request: AudioSelectRequest = { policy: audioPolicyDraft.value }
+  if (audioPolicyDraft.value === 'manual_app') request.sourceId = audioManualSourceId.value
+  if (audioPolicyDraft.value === 'manual_device') request.deviceId = audioManualDeviceId.value
+  return request
+}
+
+function validateManualSelection(): boolean {
+  if (audioPolicyDraft.value === 'manual_app' && !audioManualSourceId.value) {
+    audioNotice.value = '请先选择一个应用音频来源'
+    return false
+  }
+  if (audioPolicyDraft.value === 'manual_device' && !audioManualDeviceId.value) {
+    audioNotice.value = '请先选择一个播放设备'
+    return false
+  }
+  return true
+}
+
+async function applyAudioSelection(): Promise<void> {
+  if (audioBusy.value || !validateManualSelection()) return
+  audioBusy.value = 'select'
+  audioNotice.value = null
+  try {
+    const next = await window.copilot.selectAudioSource(buildSelectionRequest())
+    applyAudioSources(next, true)
+    audioNotice.value = next.selection.requiresRestart
+      ? '策略已保存；点击“切换采集模式”应用到当前采集'
+      : '策略已保存'
+  } catch (cause) {
+    audioSourcesError.value = errorMessageFromUnknown(cause)
+  } finally {
+    audioBusy.value = null
+  }
+}
+
+async function switchAudioCaptureMode(): Promise<void> {
+  if (audioBusy.value || !validateManualSelection()) return
+  audioBusy.value = 'switch'
+  audioNotice.value = null
+  captureError.value = null
+  try {
+    const next = await window.copilot.switchAudioCapture({
+      ...buildSelectionRequest(),
+      allowFallback: audioAllowFallback.value,
+      mic: { enabled: micEnabled.value },
+    })
+    applyAudioSources(next, true)
+    audioNotice.value = '已按当前策略发起切换，正在启动采集并等待有效音频帧'
+    void refreshAudioStatus()
+  } catch (cause) {
+    audioSourcesError.value = errorMessageFromUnknown(cause)
+  } finally {
+    audioBusy.value = null
   }
 }
 
@@ -302,9 +490,33 @@ onMounted(async () => {
     maxIntervalMs: 15_000,
   })
   statusPoller.start()
+  await refreshAudioSources(false)
+  // 状态轮询只读 Core 内存快照（不拉起 sidecar）；发现扫描低频刷新（Core 侧有 3s 缓存）。
+  audioStatusTimer = setInterval(() => {
+    if (
+      activeView.value === 'dashboard' &&
+      document.visibilityState === 'visible' &&
+      snapshot.value?.core.phase === 'connected'
+    ) {
+      void refreshAudioStatus()
+    }
+  }, 600)
+  audioSourcesTimer = setInterval(() => {
+    if (
+      activeView.value === 'dashboard' &&
+      document.visibilityState === 'visible' &&
+      snapshot.value?.core.phase === 'connected'
+    ) {
+      void refreshAudioSources(false)
+    }
+  }, 5000)
 })
 
 onUnmounted(() => {
+  if (audioSourcesTimer) clearInterval(audioSourcesTimer)
+  if (audioStatusTimer) clearInterval(audioStatusTimer)
+  audioSourcesTimer = undefined
+  audioStatusTimer = undefined
   statusPoller?.stop()
   statusPoller = undefined
   unsubscribe?.()
@@ -468,13 +680,174 @@ onUnmounted(() => {
     </section>
 
     <section v-if="activeView === 'dashboard'" class="capture-panel">
-      <h2>音频采集</h2>
-      <label><input v-model="micEnabled" type="checkbox" /> 同时采集麦克风</label>
+      <div class="panel-head">
+        <h2>音频采集与来源管理</h2>
+        <span class="badge" :data-tone="captureStateTone(audioCapture?.state)">
+          {{ captureStateLabel(audioCapture?.state) }}
+        </span>
+      </div>
+
+      <div class="audio-summary">
+        <div>
+          <span class="muted">当前来源</span>
+          <strong>{{ audioCaptureSourceName }}</strong>
+        </div>
+        <div>
+          <span class="muted">采集模式</span>
+          <strong>{{ audioCaptureModeLabel }}</strong>
+        </div>
+        <div>
+          <span class="muted">最近收到音频</span>
+          <strong>{{ audioCapture?.dataReceived ? formatClock(audioCapture?.lastFrameAtMs) : '尚未收到音频帧' }}</strong>
+        </div>
+      </div>
+
+      <div class="audio-meter-row">
+        <span class="muted">实时音量</span>
+        <div
+          class="audio-meter"
+          role="progressbar"
+          aria-label="实时音量"
+          :aria-valuenow="audioLevelPercent"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <div class="audio-meter-fill" :style="{ width: audioLevelPercent + '%' }"></div>
+        </div>
+        <span class="mono">{{ formatDbfs(audioSources?.audio?.lastPeakDbfs) }}</span>
+      </div>
+
+      <dl class="audio-facts">
+        <dt>采集状态</dt>
+        <dd>{{ captureStateLabel(audioCapture?.state) }}（{{ audioCapture?.state || 'idle' }}）</dd>
+        <dt>本次已收帧</dt>
+        <dd>{{ audioCapture?.framesReceived ?? 0 }}（{{ audioCapture?.dataReceived ? '已收到有效音频帧' : '等待音频数据' }}）</dd>
+        <dt>统计（丢帧 / 重复 / 非法）</dt>
+        <dd>
+          {{ audioSources?.audio?.gaps ?? 0 }} / {{ audioSources?.audio?.duplicates ?? 0 }} /
+          {{ audioSources?.audio?.invalid ?? 0 }}
+        </dd>
+      </dl>
+
+      <p v-if="audioCapture?.error" class="audio-error">
+        采集错误（{{ audioCapture.errorCode || 'error' }}）：{{ audioCapture.error }}
+      </p>
+      <p v-if="audioCapture?.fallback?.used" class="audio-warning">
+        已回退：{{ captureModeLabel(audioCapture.fallback.fromMode) }} →
+        {{ captureModeLabel(audioCapture.fallback.toMode) }}（{{ audioCapture.fallback.code }}）：
+        {{ audioCapture.fallback.reason }}
+      </p>
+
+      <div class="audio-policy-row">
+        <label>
+          采集策略
+          <select v-model="audioPolicyDraft" :disabled="!!audioBusy">
+            <option v-for="option in AUDIO_POLICY_OPTIONS" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
+        <label v-if="audioPolicyDraft === 'manual_app'">
+          应用
+          <select v-model="audioManualSourceId" :disabled="!!audioBusy">
+            <option value="" disabled>选择应用</option>
+            <option v-for="app in audioApplications" :key="app.sourceId" :value="app.sourceId">
+              {{ app.displayName }} · {{ app.processName }}（PID {{ app.processId }}）
+              {{ app.isTencentMeeting ? ' · 腾讯会议' : app.isBrowser ? ' · 浏览器级' : '' }}
+              {{ app.sessionState === 'active' ? ' · 活跃' : '' }}
+            </option>
+          </select>
+        </label>
+        <label v-if="audioPolicyDraft === 'manual_device'">
+          播放设备
+          <select v-model="audioManualDeviceId" :disabled="!!audioBusy">
+            <option value="" disabled>选择设备</option>
+            <option v-for="device in audioPlaybackDevices" :key="device.deviceId" :value="device.deviceId">
+              {{ device.deviceName }}{{ device.isDefault ? '（默认）' : '' }}
+            </option>
+          </select>
+        </label>
+        <label class="inline-check">
+          <input v-model="audioAllowFallback" type="checkbox" /> 进程级失败时回退系统回环
+        </label>
+        <p class="muted">{{ audioPolicyHint }}</p>
+      </div>
+
       <div class="capture-actions">
+        <button type="button" :disabled="!!audioBusy" @click="scanAudioSources">
+          {{ audioBusy === 'scan' ? '扫描中…' : '扫描 / 重新扫描' }}
+        </button>
+        <button type="button" :disabled="!!audioBusy" @click="applyAudioSelection">
+          {{ audioBusy === 'select' ? '保存中…' : '应用策略' }}
+        </button>
+        <button type="button" :disabled="!!audioBusy" @click="switchAudioCaptureMode">
+          {{ audioBusy === 'switch' ? '切换中…' : '切换采集模式' }}
+        </button>
         <button type="button" @click="startCapture">开始采集</button>
         <button type="button" @click="stopCapture">停止采集</button>
+        <button type="button" @click="audioDiagnosticsOpen = !audioDiagnosticsOpen">
+          {{ audioDiagnosticsOpen ? '收起诊断' : '查看采集诊断' }}
+        </button>
       </div>
+      <label><input v-model="micEnabled" type="checkbox" /> 同时采集麦克风</label>
       <p v-if="captureError" class="resume-error">{{ captureError }}</p>
+      <p v-if="audioSourcesError" class="resume-error">音频来源管理错误：{{ audioSourcesError }}</p>
+      <p v-if="audioNotice" class="muted">{{ audioNotice }}</p>
+      <div v-if="audioSources?.discovery?.error" class="audio-warning">
+        音频发现失败（{{ audioSources.discovery.error.code }}）：{{ audioSources.discovery.error.message }}
+        <span v-if="audioSources.discovery.stale">（显示上次结果）</span>
+      </div>
+      <div v-if="audioSources && !audioSources.processLoopback.supported" class="audio-warning">
+        当前系统不支持进程级采集：{{ audioSources.processLoopback.reason || '未知原因' }}。将根据策略使用系统回环。
+      </div>
+
+      <div class="audio-source-cards">
+        <div class="audio-card" :data-tone="tencentStateTone(audioTencent?.state)">
+          <h3>腾讯会议音频源</h3>
+          <p>
+            <strong>{{ tencentStateLabel(audioTencent?.state) }}</strong>
+            <span v-if="audioTencent?.state" class="muted">（{{ audioTencent.state }}）</span>
+          </p>
+          <ul class="audio-evidence">
+            <li>应用进程：{{ audioTencent?.appFound ? `已发现（${audioTencent?.processes?.length ?? 0} 个进程）` : '未发现' }}</li>
+            <li>音频会话：{{ audioTencent?.sessionFound ? `已发现（${audioTencent?.sessions?.length ?? 0} 个会话）` : '未发现' }}</li>
+            <li>正在产生声音：{{ audioTencent?.audioActive ? '是' : '否' }}</li>
+            <li>独立采集条件：{{ audioTencent?.captureAvailable ? '具备' : '不具备' }}</li>
+            <li>已启动采集：{{ audioTencent?.capturing ? '是' : '否' }}</li>
+            <li>已收到有效音频数据：{{ audioTencent?.dataReceived ? '是' : '否' }}</li>
+          </ul>
+          <p v-if="audioTencent?.failureReason" class="audio-error">
+            失败原因（{{ audioTencent.failureCode || 'error' }}）：{{ audioTencent.failureReason }}
+          </p>
+          <p v-if="audioTencent?.note" class="muted">{{ audioTencent.note }}</p>
+        </div>
+        <div class="audio-card">
+          <h3>已发现音频来源</h3>
+          <p class="muted">播放设备 {{ audioPlaybackDevices.length }} 个 · 音频应用 {{ audioApplications.length }} 个</p>
+          <ul class="audio-list">
+            <li v-for="app in audioApplications.slice(0, 8)" :key="app.sourceId">
+              {{ app.displayName }} · {{ app.processName }}（PID {{ app.processId }}）· {{ app.sessionState }}
+              <span v-if="app.isTencentMeeting" class="badge" data-tone="ok">腾讯会议</span>
+              <span v-if="app.isBrowser" class="badge" data-tone="warn">浏览器级</span>
+            </li>
+          </ul>
+          <p v-if="audioApplications.length === 0" class="muted">当前没有发现带有音频会话的应用。</p>
+          <p v-if="audioSources?.browser?.detected" class="muted">{{ audioSources.browser.note }}</p>
+        </div>
+      </div>
+
+      <div class="privacy-box">
+        <h3>隐私与采集范围</h3>
+        <p><strong>当前范围：</strong>{{ audioPrivacy.scope }}</p>
+        <p><strong>ASR：</strong>{{ audioPrivacy.asr }}</p>
+        <p><strong>停止方式：</strong>{{ audioPrivacy.stop }}</p>
+      </div>
+
+      <div v-if="audioDiagnosticsOpen" class="audio-diagnostics">
+        <h3>采集诊断（只读，不含音频内容或密钥）</h3>
+        <pre>{{ JSON.stringify(audioDiagnostics, null, 2) }}</pre>
+      </div>
+
       <ul class="transcript-list">
         <li v-for="(item, index) in transcripts" :key="index" :data-final="item.isFinal">
           <span class="muted">{{ item.source }} · {{ item.isFinal ? 'final' : 'partial' }}</span>

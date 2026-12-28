@@ -1,0 +1,42 @@
+{
+  "ok": true,
+  "mode": "loopback",
+  "simulated": false,
+  "requestedMinutes": 30.0,
+  "elapsedSeconds": 1801.0,
+  "sampleSeconds": 30,
+  "sampleCount": 60,
+  "capture": {
+    "state": "capturing",
+    "sourceType": "system_loopback",
+    "processId": null,
+    "generation": 1,
+    "framesReceived": 90018,
+    "totalFrames": 90018,
+    "gaps": 0,
+    "duplicates": 0,
+    "invalid": 0,
+    "tooLarge": 0,
+    "rateLimited": 0,
+    "timestampRegressions": 0,
+    "dropped": 0,
+    "interruptions": 0,
+    "failedSampleRequests": 0,
+    "meanLastPeakDbfs": -108.81,
+    "fallbackUsed": false
+  },
+  "resources": {
+    "coreMemoryStartMb": 77.36,
+    "coreMemoryEndMb": 39.0,
+    "coreMemoryPeakMb": 77.69,
+    "sidecarMemoryStartMb": 64.3,
+    "sidecarMemoryEndMb": 61.96,
+    "sidecarMemoryPeakMb": 69.41,
+    "coreCpuSeconds": 20.17,
+    "sidecarCpuSeconds": 25.55
+  },
+  "cleanup": {
+    "captureIdleAfterStop": true,
+    "sidecarExitedAfterStop": true
+  }
+}

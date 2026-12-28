@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "type": "capture.start",
+  "eventId": "evt_01JAY0000000000000000000I",
+  "requestId": "req_01JAY0000000000000000000I",
+  "ts": 1763700000070,
+  "payload": {
+    "loopback": {
+      "deviceId": null,
+      "processId": 4321,
+      "mode": "process",
+      "includeProcessTree": true
+    },
+    "mic": { "enabled": false, "deviceId": null },
+    "allowFallback": true
+  }
+}

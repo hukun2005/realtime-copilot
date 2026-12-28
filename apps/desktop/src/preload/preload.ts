@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { AudioSelectRequest, AudioSourcesSnapshot, AudioSwitchRequest } from '../shared/audio'
 import type {
   AnswerEvent,
   AnswerLatencyReport,
@@ -29,6 +30,11 @@ const ALLOWED_INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
   'copilot:resume-project-update',
   'copilot:capture-start',
   'copilot:capture-stop',
+  'copilot:audio-sources',
+  'copilot:audio-scan',
+  'copilot:audio-select',
+  'copilot:audio-status',
+  'copilot:audio-switch',
   'copilot:answer-cancel',
   'copilot:overlay-settings',
   'copilot:overlay-settings-update',
@@ -108,6 +114,12 @@ const bridge: CopilotBridge = {
   startCapture: (options: CaptureOptions) =>
     invoke<Awaited<ReturnType<CopilotBridge['startCapture']>>>('copilot:capture-start', options),
   stopCapture: () => invoke<Awaited<ReturnType<CopilotBridge['stopCapture']>>>('copilot:capture-stop'),
+  audioSources: (refresh = false) => invoke<AudioSourcesSnapshot>('copilot:audio-sources', refresh),
+  scanAudioSources: () => invoke<AudioSourcesSnapshot>('copilot:audio-scan'),
+  selectAudioSource: (payload: AudioSelectRequest) => invoke<AudioSourcesSnapshot>('copilot:audio-select', payload),
+  audioCaptureStatus: () => invoke<AudioSourcesSnapshot>('copilot:audio-status'),
+  switchAudioCapture: (payload: AudioSwitchRequest = {}) =>
+    invoke<AudioSourcesSnapshot>('copilot:audio-switch', payload),
   cancelAnswer: (requestId: string) =>
     invoke<Awaited<ReturnType<CopilotBridge['cancelAnswer']>>>('copilot:answer-cancel', requestId),
   overlaySettings: () =>

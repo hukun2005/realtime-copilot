@@ -61,7 +61,14 @@ class FakeConnection:
 class Harness:
     """装配一个使用假进程的控制器，并记录所有副作用。"""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, **config_overrides: Any) -> None:
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        source_manager: Any | None = None,
+        audio_stats: Any | None = None,
+        **config_overrides: Any,
+    ) -> None:
         self.spawned: list[FakeProcess] = []
         self.argv: list[list[str]] = []
         self.envs: list[dict[str, str]] = []
@@ -86,6 +93,8 @@ class Harness:
             tickets=self.tickets,
             logger=logging.getLogger("test.capture"),
             broadcast=self._broadcast,
+            source_manager=source_manager,
+            audio_stats=audio_stats,
         )
 
     async def _broadcast(self, event: Any) -> None:

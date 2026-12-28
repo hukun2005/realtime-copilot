@@ -263,6 +263,8 @@ def make_audio_status(
     error: str | None = None,
     error_code: str | None = None,
     sources: dict[str, Any] | None = None,
+    capture_source: dict[str, Any] | None = None,
+    fallback: dict[str, Any] | None = None,
     request_id: str | None = None,
 ) -> AudioStatusEvent:
     """构造 audio.status 事件。
@@ -275,6 +277,9 @@ def make_audio_status(
         mode: ``loopback`` / ``mic`` / ``process`` / None。
         error: 人类可读说明；不得包含音频内容或令牌。
         error_code: 稳定机器码。
+        sources: 各音频源统计（可选）。
+        capture_source: V2.2 来源元数据（可选）。
+        fallback: V2.2 回退记录（可选）。
         request_id: 关联的请求 ID。
 
     Returns:
@@ -295,6 +300,8 @@ def make_audio_status(
             error=error,
             error_code=error_code,
             sources=sources,
+            capture_source=capture_source,
+            fallback=fallback,
         ),
     )
 

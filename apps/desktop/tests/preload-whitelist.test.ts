@@ -31,6 +31,11 @@ describe('preload IPC whitelist (V2.2)', () => {
     expect(preloadChannels).toContain('copilot:screenshot-forget')
     expect(preloadChannels).toContain('copilot:screenshot-save')
     expect(preloadChannels).toContain('copilot:screenshot-history-clear')
+    expect(preloadChannels).toContain('copilot:audio-sources')
+    expect(preloadChannels).toContain('copilot:audio-scan')
+    expect(preloadChannels).toContain('copilot:audio-select')
+    expect(preloadChannels).toContain('copilot:audio-status')
+    expect(preloadChannels).toContain('copilot:audio-switch')
     // 双向一致：shared/ipc.ts 中每个通道都必须出现在 preload 内联白名单/桥接中。
     for (const channel of [...IPC_INVOKE_CHANNELS, ...IPC_EVENT_CHANNELS]) {
       expect(preloadChannels).toContain(channel)
@@ -57,6 +62,11 @@ describe('preload IPC whitelist (V2.2)', () => {
     expect(handlers).toContain('copilot:screenshot-forget')
     expect(handlers).toContain('copilot:screenshot-save')
     expect(handlers).toContain('copilot:screenshot-history-clear')
+    expect(handlers).toContain('copilot:audio-sources')
+    expect(handlers).toContain('copilot:audio-scan')
+    expect(handlers).toContain('copilot:audio-select')
+    expect(handlers).toContain('copilot:audio-status')
+    expect(handlers).toContain('copilot:audio-switch')
   })
 
   it('does not expose generic send/invoke and keeps ipcRenderer behind helpers', () => {

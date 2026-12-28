@@ -2081,3 +2081,9 @@ v4 存储/关联状态。Python **487 passed / 3 skipped**；ruff 通过。
 | 2026-11-21 | P3.2.6：30 分钟真实 WASAPI + Paraformer PASS（88,544 帧 / 513 段 / 0 错误） |
 | 2026-11-21 | P2-D：按来源统计、Channel 并发、30 分钟模拟/真实稳定性 |
 | 2026-11-21 | P2-D.1：设备恢复策略、FrameStreamer 清理、稳定性可信度与 loopback 探测 |
+| 2026-12-28 | V2.2 音频专项 PR #71：preload sandbox 白名单内联修复（真实 Electron 截图快捷键/框选回归 PASS） |
+| 2026-12-28 | V2.2 音频专项 PR #72：Windows 设备/应用会话/腾讯会议发现（C# 103→新增 12 单测；真实 `--scan-audio` build 26300 约 260ms；真实 WeMeet 启动 `APP_FOUND`） |
+| 2026-12-28 | V2.2 音频专项 PR #73：真实进程级 loopback（`WithProcessLoopback` + `BuildAsync`）、回退元数据与协议兼容扩展；tone-player 4s 199 帧/198 有声，无关进程 3s 149 帧/0 有声；C# 111 passed |
+| 2026-12-28 | V2.2 音频专项 PR #74：Core `AudioSourceManager`/`CaptureController`/HTTP API + Electron 音频来源管理 UI；Python 797 passed/3 skipped、协议 44 passed、桌面 118 passed、ruff 通过 |
+| 2026-12-28 | V2.2 音频真实 Windows E2E：`scripts/e2e-audio-sources.ps1` PASS（真实发现→进程级采集→进程退出回退系统回环→显式切换→旧 sidecar 退出→停止释放）；`-TestWeMeetDiscovery` 真实腾讯会议 `APP_FOUND` |
+| 2026-12-28 | V2.2 音频 30 分钟真实系统回环长稳 PASS：1801.0 s / 90018 帧 / gaps=0 / duplicates=0 / invalid=0 / interruptions=0；Core 内存 77.36→39.0 MB，sidecar 64.3→61.96 MB，停止后 idle 且 sidecar 退出；报告 `docs/reports/audio-soak-30m-loopback.json` 与 `docs/reports/e2e-audio-sources-20261228.txt`；Level 4 腾讯会议会议语音与 60 分钟长稳 NOT_RUN |

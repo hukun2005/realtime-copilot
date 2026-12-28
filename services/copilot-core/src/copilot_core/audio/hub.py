@@ -86,6 +86,9 @@ class AudioHub:
             "timestampRegressions": counters.timestamp_regressions,
             "dropped": counters.dropped,
             "lastFrameTsNs": counters.last_frame_ts_ns,
+            "lastFrameAtMs": (
+                int(self.sink.last_frame_at * 1000) if self.sink.last_frame_at is not None else None
+            ),
             "lastPeakDbfs": counters.last_peak_dbfs,
             "peakDbfs": counters.peak_dbfs,
             "lastRmsDbfs": counters.last_rms_dbfs,

@@ -1,6 +1,6 @@
 # RealTime Copilot 项目状态（唯一事实入口）
 
-> 更新：2026-12-28（V2.0 全部能力、V2.1 PR #55–#62、V2.1.1 PR #63、V2.1.2 PR #64 均已合并到 `main`，main 基线 `6dfa8c9`；**V2.2 截图问答 PR #65–#70 在分支链上按 PR1→PR6 拆分，待审查，未经授权不合并、不发布安装包**）。
+> 更新：2026-12-28（V2.0 全部能力、V2.1 PR #55–#62、V2.1.1 PR #63、V2.1.2 PR #64、V2.2 截图问答 PR #65–#70 均已合并到 `main`，main 基线 `95b8f45`；**V2.2 音频采集专项 PR #71–#74 按依赖栈拆分待审查（#71 preload 修复 → #72 发现能力 → #73 进程级采集/回退/协议 → #74 Core 来源管理 + Electron UI + 测试/文档），未经授权不合并、不发布安装包**）。
 > 本文件是功能完成度的统一入口；README / TEST_PLAN / IMPLEMENTATION_PLAN 中的状态以本文件为准。
 > 配套文档：[AUDIT_V2.md](AUDIT_V2.md)（审计，含 V2.1 缺陷清单）、[PERFORMANCE.md](PERFORMANCE.md)（性能/资源/评测/T0–T7 延迟规范）、[ACCEPTANCE_V2.md](ACCEPTANCE_V2.md)（Windows 实机验收清单）、[DELIVERY_V2_1.md](DELIVERY_V2_1.md)（V2.1 交付报告与 V2.1.2 治理摘要）。
 
@@ -21,15 +21,18 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| Python（Core） | `.venv\Scripts\python.exe -m pytest -q services/copilot-core/tests` | **755 passed, 3 skipped**（V2.2 新增 7 个截图测试文件共 **83** 个用例：Vision 9 / OCR 5 / Recognizer 21 / Programming 11 / Runtime 20 / API 11 / E2E 6） |
-| Python 静态检查 | `.venv\Scripts\python.exe -m ruff check services/copilot-core/src services/copilot-core/tests packages/protocol/python` | All checks passed |
-| C# 音频进程 | `dotnet test services/audio-capture/tests/AudioCapture.Tests.csproj -c Release --nologo` | 91 passed（V2.2 新增协议 fixtures 后复跑通过） |
-| 协议（TypeScript） | `pnpm -C packages/protocol test` | **42 passed**（新增 7 个 `screenshot.*` 事件与 fixtures，Schema → TS/Python 生成一致） |
-| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | **112 passed**（15 文件，V2.2 新增截图采集、状态、事件门控、格式化高亮、IPC 白名单测试） |
+| Python（Core） | `.venv\Scripts\python.exe -m pytest -q services/copilot-core/tests` | **797 passed, 3 skipped**（V2.2 截图 83 个用例 + 音频专项新增 4 个测试文件：`test_audio_discovery.py` / `test_audio_source_manager.py` / `test_capture_source_manager.py` / `test_audio_api_v22.py` 共 42 个用例；另扩展 `capture_harness.py`） |
+| Python 静态检查 | `.venv\Scripts\python.exe -m ruff check .` | All checks passed |
+| C# 音频进程 | `dotnet test services/audio-capture/tests/AudioCapture.Tests.csproj -c Release --nologo`（隔离 `LOCALAPPDATA`） | **111 passed**（V2.2 音频新增 `AudioDiscoveryTests` 12 个 + `ProcessLoopbackCaptureSourceTests` + `CaptureOptionsTests` / `FrameStreamerTests` 扩展） |
+| 协议（TypeScript） | `pnpm -C packages/protocol test` | **44 passed**（V2.2 截图 7 事件与 fixtures；音频新增 `audio.status.process-fallback.json`、`capture.start.process.json` 场景 fixtures，Schema → TS/Python 生成一致） |
+| 桌面（Vue/主进程逻辑） | `pnpm -C apps/desktop test` | **118 passed（16 文件）**（V2.2 新增截图测试 + `audio-helpers.test.ts` 5 用例 + preload 白名单新增 5 个音频通道双向断言） |
 | 类型检查 / 桌面构建 | `pnpm -C apps/desktop run typecheck && pnpm -C apps/desktop build` | 通过 |
-| Windows 端到端（smoke/control） | `pwsh -NoProfile -File scripts/e2e-smoke.ps1 -Seconds 3` 等 | V2.2 未改动音频链路；沿用第 6.4 节 V2.1.2 复测记录 |
+| Windows 端到端（音频专项） | `pwsh -NoProfile -File scripts/e2e-audio-sources.ps1`（真实 Core + 真实 sidecar + 真实 WASAPI） | **PASS**：真实设备/应用发现 → 进程级采集收到可听帧 → 目标进程退出自动回退系统回环并收到新可听帧 → 显式切换 `loopback_only` 旧 sidecar 退出 → 停止后 `idle` 且 sidecar 释放（详见 `docs/AUDIO_CAPTURE_V22.md` 第 7 节） |
+| Windows 端到端（腾讯会议发现，Level 3 部分） | `pwsh -NoProfile -File scripts/e2e-audio-sources.ps1 -TestWeMeetDiscovery` | **PASS（仅发现）**：真实启动 WeMeet 客户端 → 扫描 `APP_FOUND`、`appFound=true`、含进程信息、`sessionFound=false`；测试后关闭。**不是 Level 4 会议语音采集** |
+| Windows 30 分钟真实采集长稳 | `pwsh -NoProfile -File scripts/audio-soak.ps1 -Minutes 30 -OutputPath docs/reports/audio-soak-30m-loopback.json` | **PASS**（真实系统回环 + 静音真实 WASAPI 流，`simulated=false`；1801.0 s / 90018 帧 / 丢帧 0 / 重复 0 / 非法 0 / 中断 0；Core 内存 77.36→39.0 MB 峰值 77.69 MB，sidecar 64.3→61.96 MB 峰值 69.41 MB；停止后 idle 且 sidecar 退出）；60 分钟未执行 |
+| Windows 端到端（smoke/control） | `pwsh -NoProfile -File scripts/e2e-smoke.ps1 -Seconds 3` 等 | 沿用第 6.4 节复测记录；V2.2 音频未改帧协议与 ASR 链路 |
 
-> 注：V2.2 的 Python 用例均使用 FakeOcr / FakeVision / 注入流式 Engine，**不代表真实 OCR/Vision/DeepSeek 效果**；真实环境项保持 BLOCKED（见第 7 节）。
+> 注：V2.2 截图的 Python 用例均使用 FakeOcr / FakeVision / 注入流式 Engine，**不代表真实 OCR/Vision/DeepSeek 效果**；音频专项真实 Windows 证据仅代表 Level 3（真实设备/WASAPI/进程发现与进程级采集），**腾讯会议会议语音（Level 4）未执行，保持 BLOCKED**（见第 4、7.4 节）。
 
 ## 3. 功能状态清单
 
@@ -82,8 +85,11 @@
 
 | 功能 | 状态 | 实现位置 | 测试 | 备注 |
 |---|---|---|---|---|
-| WASAPI loopback / mic 采集、重采样、20ms 分帧 | TESTED（真实采集冒烟见 BUILD_LOG） | `src/Capture/*`、`src/Audio/*` | `tests/*`（91 passed） | 设备热插拔 / 默认设备切换 / 长时间稳定性在本次环境未复测（BLOCKED：无真实面试场景音频设备操作条件） |
-| 控制模式（capture.start/stop、audio.status） | TESTED | `src/Control/*` | `test_capture_*.py`、C# `ControlProtocolTests` | — |
+| WASAPI loopback / mic 采集、重采样、20ms 分帧 | TESTED + Level 3 真实长稳（30 分钟） | `src/Capture/WasapiCaptureSource.cs`、`src/Audio/*` | `tests/*`（111 passed）、`scripts/audio-soak.ps1`、`docs/reports/audio-soak-30m-loopback.json` | 60 分钟长稳 / 真实热插拔未执行；原有二进制帧协议未改 |
+| 控制模式（capture.start/stop、audio.status） | TESTED + 真实 E2E | `src/Control/CaptureControl.cs` | `test_capture_*.py`、C# `ControlProtocolTests`、`scripts/e2e-audio-sources.ps1` | 支持进程级/回退/默认设备恢复/显式设备丢失；`_gate` 串行生命周期与 generation 隔离 |
+| 设备/应用/腾讯会议发现（V2.2） | TESTED + Level 3 实机 | `src/Capture/AudioDiscovery*.cs`、`ProcessInspector.cs`、`AudioSessionCollector.cs`、`TencentMeetingDetector.cs`、`AudioDeviceWatcher.cs`、Core `audio/discovery.py` | `AudioDiscoveryTests`、`test_audio_discovery.py`、`scripts/e2e-audio-sources.ps1 -TestWeMeetDiscovery` | 真实设备/应用发现 PASS；真实 WeMeet 进程发现 `APP_FOUND`；**腾讯会议会议语音 Level 4 未执行** |
+| 进程级 WASAPI Loopback（V2.2） | TESTED + Level 3 实机 | `WasapiCaptureSource.cs` 中 `ProcessLoopbackCaptureSource`、`CaptureControl.cs` | `ProcessLoopbackCaptureSourceTests`、真实 `--probe-process-audio`、`scripts/e2e-audio-sources.ps1` | 需 Windows 10 Build 20348+；tone-player 4s 199 帧/198 有声、隔离无关进程 149 帧/0 有声；目标退出自动回退系统回环 PASS |
+| 音频来源管理 / 回退（V2.2） | TESTED + Level 3 实机 | Core `capture/source_manager.py`、`capture/controller.py`、`app.py`；Electron `shared/audio.ts`、`App.vue`、`main.ts`、`preload.ts` | `test_audio_source_manager.py`、`test_capture_source_manager.py`、`test_audio_api_v22.py`、`audio-helpers.test.ts`、`preload-whitelist.test.ts`、`e2e-audio-sources.ps1` | 五种策略、显式切换停旧启新、`fallbackHistory` 有界 20、旧 sidecar 退出；Electron 实机人工验收未逐项执行 |
 | 模拟音频流 / 丢帧注入 | TESTED | `src/Protocol/*` | `FrameStreamerTests`、`CoreClientTests` | — |
 
 ### 3.4 桌面端（apps/desktop，Electron + Vue3）
@@ -118,7 +124,9 @@
 | 真实 DeepSeek API 流式问答 | BLOCKED | 当前环境未配置 `DEEPSEEK_API_KEY`，禁止提交密钥；Mock SSE 测试通过 |
 | 真实 ASR（阿里云 / Deepgram） | BLOCKED | 未配置 Key；历史记录仅有 TTS 音频评测，非真人会议 |
 | 真人双讲 / 真实面试录音评测 | BLOCKED | 需要用户提供匿名化真实语料；不得上传真实面试录音到第三方 |
-| 30 分钟真实采集 / 设备热插拔 / Core 重启 / 断网恢复 | BLOCKED | 需要 Windows 实机音频设备与人工操作；自动化脚本保留 |
+| 30 分钟真实音频采集（V2.2 系统回环） | PASS（Level 3，真实 WASAPI 静音流） | `scripts/audio-soak.ps1` + `docs/reports/audio-soak-30m-loopback.json`；60 分钟未执行；真实设备热插拔 / Core 重启 / 断网恢复仍 BLOCKED（需人工操作） |
+| 腾讯会议会议语音采集（Level 4） | BLOCKED（NOT_RUN） | 需人工登录腾讯会议进入真实会议并播放测试语音；已真实验证仅到进程发现 `APP_FOUND`（Level 3 部分），**不得宣称腾讯会议自动采集完成** |
+| 腾讯会议桌面客户端进程发现（Level 3 部分） | PASS | `scripts/e2e-audio-sources.ps1 -TestWeMeetDiscovery`：真实启动 WeMeet → `APP_FOUND`、进程信息、`sessionFound=false`；关闭后释放 |
 | 屏幕共享隐藏 / 内容保护兼容性（腾讯会议、微信 PC 等） | BLOCKED | 需要安装对应会议软件并实机验证 |
 | 桌面 Electron 实机启动 / 安装包 | BLOCKED | 未在本次环境执行打包与 GUI 实机操作 |
 | 真实面试端到端延迟（T0–T7，真实 DeepSeek + 真实 ASR + Electron 实机） | BLOCKED | V2.1.2 计时口径与 Mock 测试已完成；真实延迟需配置 Key 与实机采集后回填 `docs/PERFORMANCE.md` |
@@ -183,9 +191,9 @@
 | Windows E2E 复测（V2.1.2） | TESTED（本机 Windows） | `scripts/e2e-smoke.ps1`、`scripts/e2e-control.ps1` | `e2e-smoke.ps1 -Seconds 3` PASS；`e2e-control.ps1` PASS（282 帧、peak -10.5 dBFS、idle、无残留） | `e2e-audio.ps1` 60s 本轮未重跑（历史基线 PASS）；真实面试音频采集仍 BLOCKED |
 | 真实环境验收（真实 DeepSeek / ASR / 真人语音 / Electron 实机延迟与撤销 UI） | BLOCKED | — | — | 本机未配置真实 Key，未在 Electron 实机执行；不得将 Mock 数据写作真实面试成绩 |
 
-## 7. V2.2 截图问答与双模式（PR #65–#70，待审查未合并）
+## 7. V2.2 截图问答与双模式（PR #65–#70，已合并到 main `95b8f45`）
 
-> 基线：`feature/v2.2-phase1-screenshot` → `phase2` → `phase3` → `phase4` → `phase5` → `phase6` 顺序拆分；PR1–PR6 未经授权不合并、不发布安装包。协议新增 7 个 `screenshot.*` 事件并重新生成 TS/Python 模型；现有语音 `AnswerRuntime` 未重写。
+> 基线：`feature/v2.2-phase1-screenshot` → `phase2` → `phase3` → `phase4` → `phase5` → `phase6` 顺序拆分，PR1–PR6 已按顺序合并到 `main`（merge commit，无强推）；未发布安装包。协议新增 7 个 `screenshot.*` 事件并重新生成 TS/Python 模型；现有语音 `AnswerRuntime` 未重写。V2.2 音频专项（PR #71–#74）见 7.4 节。
 
 ### 7.1 能力状态
 
@@ -225,3 +233,19 @@
 - 截图数据：默认临时目录 `%TEMP%\realtime-copilot\screenshots`（权限由本地用户目录保障）；启动清理与每小时清理超过 `SCREENSHOT_TEMP_MAX_AGE_MS` 的临时文件；UI「保存截图」由系统对话框主动导出；「清除当前截图」取消活动任务并释放该任务内存副本；「清空历史」调用 `DELETE /api/screenshot/history` 并清空内存副本（≤8）与所有临时截图；退出时取消跟踪任务并释放内存副本。Core 不持久化截图原始字节与 base64；延迟样本不保存图片、题目、回答内容。
 - 不实现绕过监考、规避会议方检测或隐瞒被禁止 AI 使用的功能；`setContentProtection` 不宣传为绝对不可检测。
 - Windows 实机验收步骤（V2.2 追加）：1) 配置 `DEEPSEEK_API_KEY`，可选安装 RapidOCR 并配置 `RTC_VISION_*`；2) 启动 Core 与桌面端，确认 `Ctrl+Shift+Q` 触发框选、全屏、当前显示器三种截图并有即时反馈；3) 在多显示器不同缩放比例下验证坐标正确；4) 截图中文/英文/代码/公式/表格，核对识别结果与不确定提示；5) 验证编程题输出六段内容与 8 种语言，测试复制代码、长代码滚动、简洁/详细切换、追问、重新分析、重新生成、历史与清除；6) 截图问答进行时发起语音问答并交叉取消，确认互不覆盖；7) 检查 `%TEMP%\realtime-copilot\screenshots` 清理、保存对话框、日志不含图片/Key、`GET /api/screenshot/config` 不返回 Key；8) 记录 `GET /api/latency/metrics` 中 `screenshot` 数据并单独注明真实环境 `RTC_LATENCY_ENV`，连续运行 30 分钟观察内存/任务残留。
+
+### 7.4 V2.2 音频采集专项（PR #71–#74，分支依赖栈待审查未合并）
+
+> 详细审计、架构、Windows 兼容性、故障排查与人工验收步骤见 [AUDIO_CAPTURE_V22.md](AUDIO_CAPTURE_V22.md)。基线 `main` = `95b8f45`；PR 依赖顺序 #71 → #72 → #73 → #74；未自动合并 PR、未发布安装包。
+
+| 功能 | 状态 | 实现位置 | 测试 / 真实环境证据 | 备注 / 未完成 |
+|---|---|---|---|---|
+| Preload sandbox 安全白名单 | TESTED（单测/类型检查/构建）；Electron 实机 BLOCKED | `apps/desktop/src/preload/preload.ts`（内联通道白名单，type-only import `shared/ipc`） | `preload-whitelist.test.ts`（sandbox 安全、双向一致、主进程 handler 校验，含 5 个音频通道）；真实 Electron 截图快捷键/框选历史 PASS | 修复 sandbox 模式下 `require('../shared/ipc')` 导致 `window.copilot` 不可用；后续 PR 依赖此项 |
+| Windows 设备/应用/腾讯会议发现 | TESTED + Level 3 实机 | C# `AudioDiscovery*.cs`、`ProcessInspector.cs`、`AudioSessionCollector.cs`、`TencentMeetingDetector.cs`、`AudioDeviceWatcher.cs`；Core `audio/discovery.py` | `AudioDiscoveryTests`（12）、`test_audio_discovery.py`、真实 `--scan-audio`（build 26300，约 260ms，返回多端点/应用会话/`processLoopback.supported=true`）、真实 WeMeet 启动 `APP_FOUND` | 设备模型：`deviceId/deviceName/deviceType/direction/state/isDefault/isAvailable/supportedFormats/lastSeenAt`；腾讯状态 `NOT_FOUND/APP_FOUND/SESSION_FOUND/AUDIO_ACTIVE/CAPTURE_AVAILABLE/CAPTURING/DATA_RECEIVED/FAILED`；浏览器仅 `browser_level` |
+| 进程级 WASAPI Loopback（进程树包含/排除） | TESTED + Level 3 实机 | `ProcessLoopbackCaptureSource`（NAudio `WithProcessLoopback` + `BuildAsync`）、`ProcessLoopbackProbe`、`CaptureOptions`、`Program.cs` | `ProcessLoopbackCaptureSourceTests`、真实 `--probe-process-audio`（tone-player 4s：199 帧/198 有声，peak ≈ -10.45 dBFS；采集无关进程 3s：149 帧/0 有声）、E2E 手动应用进程级采集可听帧 PASS | 要求 Windows 10 Build 20348+；不支持时明确 `windows_build_too_old` 并回退/报错；低于 20348 实机 NOT_RUN |
+| 音频来源管理与策略 | TESTED + Level 3 实机 | Core `capture/source_manager.py`、`controller.py`、`app.py`；Electron `shared/audio.ts`、`shared/ipc.ts`、`bridge.ts`、`preload.ts`、`main.ts`、`App.vue`、`styles.css` | `test_audio_source_manager.py`、`test_capture_source_manager.py`、`test_audio_api_v22.py`、`audio-helpers.test.ts`、`preload-whitelist.test.ts`、`pnpm typecheck/build`、真实 `e2e-audio-sources.ps1` | 策略 `auto/loopback_only/prefer_tencent_meeting/manual_app/manual_device`；`/api/audio/sources|scan|select|status|switch`（token 保护）；`select` 不重启；`switch` 先停旧再启新；并发 start 仅 1 个 sidecar；旧 sidecar 退出、generation 递增；UI 显示来源/模式/音量/最近音频时间/错误/回退/诊断/隐私范围 |
+| 自动回退 | TESTED + Level 3 实机 | `CaptureControl.cs`（启动失败/运行中失败回退，`mic_unavailable` 不回退，回退失败上报 `fallback_failed`）、Core `controller.py`/`source_manager.py`（补 `targetSourceId`、`fallbackHistory` 有界 20 去重） | 真实 E2E：结束进程级目标后自动回退系统回环并收到新可听帧（`fallback.used=true, process->loopback`，`fallbackHistory` 记录）；单测 `prefer_tencent`/`manual_app` 回退与禁用回退报错 | `starting` 不标记 CAPTURING；`dataReceived` 必须真实收到帧 |
+| 协议向后兼容扩展 | TESTED | `packages/protocol/schema/events.v1.json`、生成 TS/Python、`envelope.py`、fixtures `audio.status.process-fallback.json` / `capture.start.process.json` | 协议 **44 passed**（fixtures 覆盖全部事件、场景 fixtures 往返校验）；C# `AudioStatusReport` 旧字段省略测试 | 未新增独立 `audio.*` 事件类型/未升版本：元数据挂 `audio.status` 可选 `captureSource`/`fallback`，发现与切换走 HTTP API；旧客户端忽略未知字段 |
+| 30 分钟真实系统回环长稳 | PASS（Level 3） | `scripts/audio-soak.ps1`、`docs/reports/audio-soak-30m-loopback.json` | 真实 Core + 真实 sidecar + 静音 tone-player 真实 WASAPI 流（`simulated=false`）：1801.0 s / 90018 帧 / gaps=duplicates=invalid=tooLarge=rateLimited=timestampRegressions=dropped=interruptions=0；Core 内存 77.36→39.0 MB（峰值 77.69 MB）、sidecar 64.3→61.96 MB（峰值 69.41 MB）；CPU Core 20.17 s / sidecar 25.55 s；停止后 idle 且 sidecar 退出 | 60 分钟长稳 **NOT_RUN**；进程级 30/60 分钟长稳未单独运行 |
+| 腾讯会议真实会议语音（Level 4） | **BLOCKED / NOT_RUN** | — | 未执行：无法在自动化环境登录腾讯会议并加入真实会议 | 进程发现成功 ≠ 音频采集成功；必须在真实会议中验证腾讯会议进程级采集、耳机/扬声器切换、退出/重启、异常会话；完成前不得标记正式完成 |
+| 真实设备热插拔（耳机/蓝牙/默认设备切换） | NOT_RUN（逻辑已实现 + 单测） | `AudioDeviceWatcher`、`CaptureControl` 默认设备恢复 3 次/显式 `device_lost`、`DeviceCatalog` | 单测覆盖解析/状态/默认恢复常量；真实硬件切换未逐项人工执行 | 需按 `docs/AUDIO_CAPTURE_V22.md` 人工验收，不得写成 VERIFIED |

@@ -46,14 +46,15 @@ def load(path: Path) -> Any:
 
 def test_fixture_coverage() -> None:
     assert len(VALID_FIXTURES) >= len(EVENT_TYPES)
-    names = {path.stem for path in VALID_FIXTURES}
+    names = {str(load(path)["type"]) for path in VALID_FIXTURES}
     assert names == set(EVENT_TYPES)
 
 
 @pytest.mark.parametrize("path", VALID_FIXTURES, ids=lambda p: p.name)
 def test_valid_fixture_parses(path: Path) -> None:
+    raw = load(path)
     event = parse_event(path.read_text(encoding="utf-8"))
-    assert event.type == path.stem
+    assert event.type == raw["type"]
     assert event.v == PROTOCOL_VERSION
 
 

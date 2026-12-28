@@ -246,6 +246,7 @@ export interface AudioCaptureFallback {
   toMode: 'loopback' | 'process' | 'mic'
   reason: string
   code: string
+  targetSourceId?: string | null
 }
 export interface CaptureStartEvent {
   v: 1
