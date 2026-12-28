@@ -64,29 +64,17 @@ public abstract class WasapiCaptureSourceBase : IAudioFrameSource
     protected abstract byte SourceCode { get; }
 
     /// <inheritdoc />
-    public Task StartAsync(CancellationToken cancellationToken)
+    public virtual async Task StartAsync(CancellationToken cancellationToken)
     {
         if (_recorder is not null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        // 只有显式指定端点时才 WithDevice：本机实测用 WithDevice(默认端点) 打开 loopback
-        // 时，其他进程播放的音频会被采成静音；交给 builder 解析默认端点则正常。
-        var builder = new WasapiRecorderBuilder()
-            .WithSharedMode()
-            .WithBufferLength(200);
-        if (_device is not null)
-        {
-            builder.WithDevice(_device);
-        }
-
-        if (IsLoopback)
-        {
-            builder.WithLoopbackCapture();
-        }
-
-        var recorder = builder.Build();
+        var builder = CreateRecorderBuilder();
+        // 进程级 loopback 激活是异步的（ActivateAudioInterfaceAsync），必须走 BuildAsync；
+        // 对普通 loopback/mic，NAudio 的 BuildAsync 等价于同步 Build。
+        var recorder = await builder.BuildAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
         _recorder = recorder;
         // 设备通常给出 WAVE_FORMAT_EXTENSIBLE；转成标准格式后 ToSampleProvider 才能正确识别 float/PCM。
         var captureFormat = recorder.WaveFormat.AsStandardWaveFormat();
@@ -106,11 +94,49 @@ public abstract class WasapiCaptureSourceBase : IAudioFrameSource
         recorder.StartRecording();
 
         _pump = Task.Run(() => PumpAsync(_cancellation.Token), CancellationToken.None);
-        return Task.CompletedTask;
+    }
+
+    /// <summary>子类可定制 NAudio builder（进程级 loopback 复用同一重采样/分帧链路）。</summary>
+    protected virtual WasapiRecorderBuilder CreateRecorderBuilder()
+    {
+        // 只有显式指定端点时才 WithDevice：本机实测用 WithDevice(默认端点) 打开 loopback
+        // 时，其他进程播放的音频会被采成静音；交给 builder 解析默认端点则正常。
+        var builder = new WasapiRecorderBuilder()
+            .WithSharedMode()
+            .WithBufferLength(200);
+        if (_device is not null)
+        {
+            builder.WithDevice(_device);
+        }
+
+        if (IsLoopback)
+        {
+            builder.WithLoopbackCapture();
+        }
+
+        return builder;
+    }
+
+    /// <summary>把 RecordingStopped 映射为稳定失败原因；进程级采集覆盖为 process_exited。</summary>
+    protected virtual CaptureFailure MapStoppedFailure(StoppedEventArgs args)
+    {
+        var message = args.Exception?.Message ?? "the capture device stopped unexpectedly";
+        return new CaptureFailure("device_lost", message);
+    }
+
+    /// <summary>子类在启动后检测到异常时上报失败（不会在主动停止期间触发）。</summary>
+    protected void ReportFailure(CaptureFailure failure)
+    {
+        if (_stopping)
+        {
+            return;
+        }
+
+        Failed?.Invoke(this, failure);
     }
 
     /// <inheritdoc />
-    public async Task StopAsync(CancellationToken cancellationToken)
+    public virtual async Task StopAsync(CancellationToken cancellationToken)
     {
         _stopping = true;
         _cancellation?.Cancel();
@@ -210,8 +236,7 @@ public abstract class WasapiCaptureSourceBase : IAudioFrameSource
             return;
         }
 
-        var message = args.Exception?.Message ?? "the capture device stopped unexpectedly";
-        Failed?.Invoke(this, new CaptureFailure("device_lost", message));
+        Failed?.Invoke(this, MapStoppedFailure(args));
     }
 
     private async Task PumpAsync(CancellationToken cancellationToken)
@@ -318,6 +343,224 @@ public sealed class LoopbackCaptureSource : WasapiCaptureSourceBase
 
     /// <inheritdoc />
     protected override byte SourceCode => AudioFrameCodec.SourceLoopback;
+}
+
+/// <summary>
+/// Windows 进程级 loopback 采集（Windows 10 Build 20348+ / Windows 11）。
+/// 通过 NAudio 3.3 的 WasapiRecorderBuilder.WithProcessLoopback 打开目标进程（可选含子进程树）音频，
+/// 复用基类的重采样、PCM16 编码与 20ms 分帧链路；帧来源码保持 loopback，采集模式由 audio.status 元数据标识。
+/// </summary>
+[SupportedOSPlatform("windows")]
+public sealed class ProcessLoopbackCaptureSource : WasapiCaptureSourceBase
+{
+    private readonly int _processId;
+    private readonly ProcessLoopbackMode _mode;
+    private readonly ILogger _logger;
+    private CancellationTokenSource? _monitorCts;
+    private Task? _monitor;
+    private DateTime _startedAtUtc = DateTime.MinValue;
+
+    /// <summary>创建进程级采集源。</summary>
+    /// <param name="processId">目标进程 ID（进程树模式下覆盖其子进程）。</param>
+    /// <param name="mode">包含或排除目标进程树。</param>
+    /// <param name="logger">诊断日志。</param>
+    public ProcessLoopbackCaptureSource(
+        int processId,
+        ProcessLoopbackMode mode = ProcessLoopbackMode.IncludeTargetProcessTree,
+        ILogger? logger = null)
+        : base(null, logger)
+    {
+        _processId = processId;
+        _mode = mode;
+        _logger = logger ?? NullLogger.Instance;
+    }
+
+    /// <inheritdoc />
+    public override string Source => "process";
+
+    /// <inheritdoc />
+    protected override bool IsLoopback => true;
+
+    /// <inheritdoc />
+    protected override byte SourceCode => AudioFrameCodec.SourceLoopback;
+
+    /// <inheritdoc />
+    protected override WasapiRecorderBuilder CreateRecorderBuilder()
+    {
+        // CA1416：NAudio 将 WithProcessLoopback 标注为 Windows 10 19041+；
+        // 实际是否可用仍以 ProcessLoopbackProbe.DetectSupport（Microsoft 文档：Build 20348+）为准。
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            throw new CaptureFailedException("process_loopback_unsupported", "process loopback requires Windows 10 build 20348 or later");
+        }
+
+        return new WasapiRecorderBuilder()
+            .WithSharedMode()
+            .WithBufferLength(200)
+            .WithProcessLoopback((uint)_processId, _mode);
+    }
+
+    /// <inheritdoc />
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        var support = ProcessLoopbackProbe.DetectSupport();
+        if (!support.Supported)
+        {
+            throw new CaptureFailedException(
+                "process_loopback_unsupported",
+                support.Reason ?? "process loopback capture is not supported on this Windows build");
+        }
+
+        if (_processId <= 0 || !TryGetProcessStartUtc(_processId, out var startedAtUtc))
+        {
+            throw new CaptureFailedException("process_not_found", $"target process {_processId} is not running");
+        }
+
+        _startedAtUtc = startedAtUtc;
+        try
+        {
+            await base.StartAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (CaptureFailedException)
+        {
+            await StopAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            await StopAsync(CancellationToken.None).ConfigureAwait(false);
+            throw new CaptureFailedException("process_access_denied", $"access to process {_processId} was denied: {exception.Message}");
+        }
+        catch (System.Runtime.InteropServices.COMException exception) when (exception.HResult == unchecked((int)0x80070005))
+        {
+            await StopAsync(CancellationToken.None).ConfigureAwait(false);
+            throw new CaptureFailedException("process_access_denied", $"access to process {_processId} was denied: {exception.Message}");
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            await StopAsync(CancellationToken.None).ConfigureAwait(false);
+            throw new CaptureFailedException(
+                "process_loopback_init_failed",
+                $"failed to initialize process loopback for pid {_processId}: {exception.Message}");
+        }
+
+        _monitorCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _monitor = Task.Run(() => MonitorProcessAsync(_startedAtUtc, _monitorCts.Token), CancellationToken.None);
+    }
+
+    /// <inheritdoc />
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        var monitorCts = Interlocked.Exchange(ref _monitorCts, null);
+        var monitor = Interlocked.Exchange(ref _monitor, null);
+        monitorCts?.Cancel();
+        if (monitor is not null)
+        {
+            try
+            {
+                await monitor.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // 正常停止。
+            }
+        }
+
+        monitorCts?.Dispose();
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    protected override CaptureFailure MapStoppedFailure(StoppedEventArgs args)
+    {
+        if (!IsSameProcessAlive(_processId, _startedAtUtc))
+        {
+            return new CaptureFailure("process_exited", $"target process {_processId} exited");
+        }
+
+        var message = args.Exception?.Message ?? "process loopback capture stopped unexpectedly";
+        return new CaptureFailure("process_loopback_stopped", message);
+    }
+
+    private async Task MonitorProcessAsync(DateTime startedAtUtc, CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+                if (!IsSameProcessAlive(_processId, startedAtUtc))
+                {
+                    _logger.LogWarning("process loopback target exited: pid={Pid}", _processId);
+                    ReportFailure(new CaptureFailure("process_exited", $"target process {_processId} exited"));
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 正常停止。
+        }
+    }
+
+    private static bool TryGetProcessStartUtc(int processId, out DateTime startedAtUtc)
+    {
+        startedAtUtc = DateTime.MinValue;
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            if (process.HasExited)
+            {
+                return false;
+            }
+
+            try
+            {
+                startedAtUtc = process.StartTime.ToUniversalTime();
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // 受保护/高权限进程可能读不到启动时间：只要进程存在仍允许尝试打开。
+            }
+
+            return true;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsSameProcessAlive(int processId, DateTime startedAtUtc)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            if (process.HasExited)
+            {
+                return false;
+            }
+
+            if (startedAtUtc == DateTime.MinValue)
+            {
+                return true;
+            }
+
+            try
+            {
+                // 防止 PID 复用后把新进程误认为原目标。
+                return process.StartTime.ToUniversalTime() == startedAtUtc;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                return true;
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return false;
+        }
+    }
 }
 
 /// <summary>麦克风采集（默认关闭，需显式开启）。</summary>

@@ -36,6 +36,28 @@ public static class DeviceCatalog
         }
     }
 
+    /// <summary>读取默认播放端点的 ID 与名称（仅用于状态元数据，不参与打开流）。</summary>
+    /// <returns>默认端点信息；不可用时为 (null, null)。</returns>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static (string? Id, string? Name) DefaultLoopback()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            return (device.ID, device.FriendlyName);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return (null, null);
+        }
+    }
+
     /// <summary>按设备 ID 解析 WASAPI 端点。</summary>
     /// <param name="deviceId">设备 ID；为空时返回 <c>null</c>（表示系统默认设备）。</param>
     /// <param name="flow">数据流向。</param>

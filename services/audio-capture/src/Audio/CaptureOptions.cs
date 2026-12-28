@@ -5,10 +5,18 @@ namespace RealtimeCopilot.AudioCapture.Audio;
 /// <param name="Mic">是否采集麦克风（默认关闭）。</param>
 /// <param name="LoopbackDeviceId">渲染端点 ID；为空表示默认设备。</param>
 /// <param name="MicDeviceId">采集端点 ID；为空表示默认设备。</param>
-public sealed record CaptureOptions(bool Loopback, bool Mic, string? LoopbackDeviceId, string? MicDeviceId)
+/// <param name="ProcessId">进程级 loopback 目标 PID；为空表示系统回环。</param>
+/// <param name="IncludeProcessTree">进程级采集是否包含目标子进程树。</param>
+public sealed record CaptureOptions(
+    bool Loopback,
+    bool Mic,
+    string? LoopbackDeviceId,
+    string? MicDeviceId,
+    int? ProcessId = null,
+    bool IncludeProcessTree = true)
 {
     /// <summary>是否启用真实采集。</summary>
-    public bool Enabled => Loopback || Mic;
+    public bool Enabled => Loopback || Mic || ProcessId is > 0;
 
     /// <summary>关闭采集。</summary>
     public static readonly CaptureOptions Disabled = new(false, false, null, null);
@@ -25,9 +33,28 @@ public sealed record CaptureOptions(bool Loopback, bool Mic, string? LoopbackDev
         var mic = false;
         string? loopbackDevice = null;
         string? micDevice = null;
+        int? processId = null;
+        var includeProcessTree = true;
 
         foreach (var argument in args)
         {
+            if (argument.StartsWith("--capture-process=", StringComparison.Ordinal))
+            {
+                if (!int.TryParse(argument["--capture-process=".Length..], out var parsedPid) || parsedPid <= 0)
+                {
+                    throw new ConfigurationException("--capture-process requires a positive process id");
+                }
+
+                processId = parsedPid;
+                continue;
+            }
+
+            if (argument == "--exclude-process-tree")
+            {
+                includeProcessTree = false;
+                continue;
+            }
+
             if (argument == "--capture-loopback")
             {
                 loopback = true;
@@ -52,6 +79,6 @@ public sealed record CaptureOptions(bool Loopback, bool Mic, string? LoopbackDev
             }
         }
 
-        return new CaptureOptions(loopback, mic, loopbackDevice, micDevice);
+        return new CaptureOptions(loopback, mic, loopbackDevice, micDevice, processId, includeProcessTree);
     }
 }

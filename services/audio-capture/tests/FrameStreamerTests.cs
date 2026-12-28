@@ -84,6 +84,42 @@ public sealed class FrameStreamerTests
     }
 
     [Fact]
+    public async Task RunAsync_FaultsStartedWhenSourceStartThrows()
+    {
+        var source = new ThrowingStartSource();
+        var streamer = new FrameStreamer(source, (_, _) => Task.CompletedTask, NullLogger.Instance);
+
+        var exception = await Assert.ThrowsAsync<CaptureFailedException>(() => streamer.RunAsync(CancellationToken.None));
+        Assert.Equal("process_not_found", exception.Code);
+        var startedException = await Assert.ThrowsAsync<CaptureFailedException>(() => streamer.Started);
+        Assert.Equal("process_not_found", startedException.Code);
+    }
+
+    private sealed class ThrowingStartSource : IAudioFrameSource
+    {
+        public string Source => "process";
+
+        public event EventHandler<AudioFrame>? FrameAvailable
+        {
+            add { }
+            remove { }
+        }
+
+        public event EventHandler<CaptureFailure>? Failed
+        {
+            add { }
+            remove { }
+        }
+
+        public Task StartAsync(CancellationToken cancellationToken) =>
+            throw new CaptureFailedException("process_not_found", "target process is not running");
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
     public async Task RunAsync_PropagatesCaptureFailure()
     {
         var source = new FakeSource();

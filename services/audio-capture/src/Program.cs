@@ -37,6 +37,28 @@ internal static class Program
             return 0;
         }
 
+        if (args.Contains("--probe-process-audio"))
+        {
+            var index = Array.IndexOf(args, "--probe-process-audio") + 1;
+            if (index >= args.Length || !int.TryParse(args[index], out var targetPid) || targetPid <= 0)
+            {
+                Console.Error.WriteLine("usage: --probe-process-audio <pid> [--probe-seconds=4]");
+                return 2;
+            }
+
+            var seconds = 4.0;
+            var secondsArg = args.FirstOrDefault(value => value.StartsWith("--probe-seconds=", StringComparison.Ordinal));
+            if (secondsArg is not null
+                && (!double.TryParse(secondsArg["--probe-seconds=".Length..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds)
+                    || seconds <= 0 || seconds > 30))
+            {
+                Console.Error.WriteLine("--probe-seconds must be within (0, 30]");
+                return 2;
+            }
+
+            return await ProbeProcessAudioAsync(targetPid, seconds).ConfigureAwait(false);
+        }
+
         if (args.Contains("--scan-audio"))
         {
             var snapshot = Capture.AudioDiscovery.Scan();
@@ -132,6 +154,89 @@ internal static class Program
         };
     }
 
+    private static async Task<int> ProbeProcessAudioAsync(int processId, double seconds)
+    {
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        if (!OperatingSystem.IsWindows())
+        {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new { ok = false, errorCode = "unsupported_platform", error = "process loopback requires Windows" }, options));
+            return 1;
+        }
+
+        var frames = 0L;
+        var audibleFrames = 0L;
+        var peak = 0.0;
+        var sumSquares = 0.0;
+        var samples = 0L;
+        await using var source = new Capture.ProcessLoopbackCaptureSource(
+            processId,
+            NAudio.CoreAudioApi.ProcessLoopbackMode.IncludeTargetProcessTree);
+        source.FrameAvailable += (_, frame) =>
+        {
+            Interlocked.Increment(ref frames);
+            var shortFrames = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(frame.Payload.Span);
+            var framePeak = 0.0;
+            foreach (var sample in shortFrames)
+            {
+                var normalized = sample / 32768.0;
+                var amplitude = Math.Abs(normalized);
+                if (amplitude > framePeak)
+                {
+                    framePeak = amplitude > 1 ? 1 : amplitude;
+                }
+            }
+
+            if (framePeak > 0.0005)
+            {
+                Interlocked.Increment(ref audibleFrames);
+            }
+
+            lock (source)
+            {
+                if (framePeak > peak)
+                {
+                    peak = framePeak;
+                }
+
+                foreach (var sample in shortFrames)
+                {
+                    var normalized = sample / 32768.0;
+                    sumSquares += normalized * normalized;
+                    samples++;
+                }
+            }
+        };
+
+        try
+        {
+            await source.StartAsync(CancellationToken.None).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(seconds)).ConfigureAwait(false);
+            await source.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            var rms = samples == 0 ? 0 : Math.Sqrt(sumSquares / samples);
+            Console.Out.WriteLine(JsonSerializer.Serialize(new
+            {
+                ok = true,
+                processId,
+                frames,
+                audibleFrames,
+                peakDb = peak > 0 ? 20 * Math.Log10(peak) : -120.0,
+                rmsDb = rms > 0 ? 20 * Math.Log10(rms) : -120.0,
+                seconds,
+            }, options));
+            return 0;
+        }
+        catch (CaptureFailedException exception)
+        {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new { ok = false, processId, errorCode = exception.Code, error = exception.Message }, options));
+            return 1;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new { ok = false, processId, errorCode = "probe_failed", error = exception.Message }, options));
+            return 1;
+        }
+    }
+
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static async Task<int> RunControlAsync(
         CoreClient client,
@@ -216,10 +321,26 @@ internal static class Program
             : CancellationTokenSource.CreateLinkedTokenSource(shutdownToken, duration.Token);
 
         var sources = new List<IAudioFrameSource>();
-        if (capture.Loopback)
+        if (capture.ProcessId is > 0)
         {
+            sources.Add(new Capture.ProcessLoopbackCaptureSource(
+                capture.ProcessId.Value,
+                capture.IncludeProcessTree
+                    ? NAudio.CoreAudioApi.ProcessLoopbackMode.IncludeTargetProcessTree
+                    : NAudio.CoreAudioApi.ProcessLoopbackMode.ExcludeTargetProcessTree,
+                loggerFactory.CreateLogger<Capture.ProcessLoopbackCaptureSource>()));
+        }
+        else if (capture.Loopback)
+        {
+            var device = Capture.DeviceCatalog.Resolve(capture.LoopbackDeviceId, NAudio.CoreAudioApi.DataFlow.Render);
+            if (capture.LoopbackDeviceId is not null && device is null)
+            {
+                logger.LogError("capture device not available: {DeviceId}", capture.LoopbackDeviceId);
+                return 2;
+            }
+
             sources.Add(new Capture.LoopbackCaptureSource(
-                Capture.DeviceCatalog.Resolve(capture.LoopbackDeviceId, NAudio.CoreAudioApi.DataFlow.Render),
+                device,
                 loggerFactory.CreateLogger<Capture.LoopbackCaptureSource>()));
         }
 
@@ -235,8 +356,9 @@ internal static class Program
             .ToList();
 
         logger.LogInformation(
-            "capturing: loopback={Loopback} mic={Mic} seconds={Seconds}",
+            "capturing: loopback={Loopback} process={ProcessId} mic={Mic} seconds={Seconds}",
             capture.Loopback,
+            capture.ProcessId,
             capture.Mic,
             timing.Duration.TotalSeconds);
 
