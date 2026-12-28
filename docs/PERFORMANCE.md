@@ -158,3 +158,44 @@ pnpm -C apps/desktop build
 - **自动化（Mock/FakeProvider）**：T0–T7 字段记录、幂等（同请求仅一次 T5/T6/T7）、provisional 确认/替换/撤销/失败统计、重复请求计数、T0 真实/估算标记、有界样本（`max_samples`）、1000 Segment 压力场景均有自动化测试（`test_fast_response_v211.py`、`answer-latency.test.ts`、`overlay-state.test.ts`）。
 - **真实环境（BLOCKED）**：本机未配置 `DEEPSEEK_API_KEY` 与真实 ASR Key，未在 Electron 实机执行真实面试延迟采集；因此**没有修复前后的真实延迟可比较数据**，不得将 Mock 数据写作真实环境成绩。
 - 真实环境采集方法：配置 Key 与 Electron 实机后，在真实面试问题场景调用 `GET /api/latency/metrics`，并设置 `RTC_LATENCY_ENV=real-interview`（与 `mock`/`ci-mock` 数据分开保存），分别记录真实语音结束→首段显示 P50/P95、ASR Final→首段显示 P50/P95、首 Token P50/P95，以及样本数/成功/失败/未完成展示数。
+
+---
+
+## 7. V2.2 截图问答性能与延迟口径（T0–T7，TESTED：注入 Provider/FakeClock；真实环境 BLOCKED）
+
+> 实现：`services/copilot-core/src/copilot_core/screenshot/latency.py`（`ScreenshotLatencyTracker`）、`runtime.py`、`app.py`、`apps/desktop/src/renderer/Overlay.vue`。
+> 查询：`GET /api/latency/metrics` 的 `screenshot.runtime` 与 `screenshot.latency` 分项；桌面通过 `POST /api/screenshot/latency/client`（IPC `copilot:screenshot-latency`）上报 T6 显示时间。`environment` 来自 `RTC_LATENCY_ENV`（默认 `unspecified`）；测试使用 `test-injected` / `soak-injected` 等独立标记，禁止与真实数据混合解读。
+
+### 7.1 截图链路时间点定义
+
+| 指标 | 定义 | 采集位置 | 时钟基准 |
+|---|---|---|---|
+| T0 | 截图快捷键/按钮触发 | 桌面触发时间随 `/api/screenshot/analyze` 的 `triggeredAt` 传入 | Electron / Core wall clock |
+| T1 | 截图采集完成 | 桌面 `capture.completed` 的 `capturedAt` 传入 | Electron wall clock |
+| T2 | 图片预处理完成（尺寸/编码/校验就绪） | Runtime `mark_preprocessing_done` | Core monotonic + wall |
+| T3 | OCR/Vision 首次识别结果（含 OCR/Vision 分项耗时） | Runtime `mark_recognition`；若提供 `ocr_ms`/`vision_ms` 则分别记录 `ocrMs`/`visionMs` | Core monotonic + wall |
+| T4 | 结构化问题完成并触发回答 | Runtime 识别完成并构造 `ScreenshotAnswerContext`、进入 `answering` | Core monotonic + wall |
+| T5 | DeepSeek/模型首个有效流式片段 | Runtime `_consume_stream` 收到首个非空 chunk（`mark_first_token`） | Core monotonic + wall |
+| T6 | 首段答案实际显示 | 桌面 `Overlay.vue` 收到首个 `screenshot.delta` 后，经 `ScreenshotOverlayState` 同步 → `nextTick` → `requestAnimationFrame` 确认 `.screenshot-answer` 包含首段文本且元素尺寸可见后上报 `displayedAtMs` | Electron wall clock |
+| T7 | 完整答案显示（Core 完成） | Runtime `_complete` 发出 `screenshot.completed` 并 `mark_completed` | Core wall clock |
+
+### 7.2 对外字段与派生耗时
+
+- 样本字段：`requestId`、`mode`、`state`、`provider`、`model`、`t0..t7`、`ocrMs`、`visionMs`、`deepseekFirstTokenMs`、`firstDisplayMs`、`firstSegmentAfterTokenMs`、`completeMs`、`endToEndMs`、`errorCode`、`createdAt`、`updatedAt`。
+- 派生指标：`firstDisplayMs = T6 - T4`、`completeMs = T7 - T4`（缺失 T4 时 `T7 - T2`）、`endToEndMs = T7 - T0`；T3 若提供 `ocr_ms` 且 T2 已知取 `T2 + round(ocr_ms)`，否则取识别完成时间。
+- `metrics()` 输出：`environment`、`sampleCount`、`tasks`、`active`、`counters`（submitted/completed/cancelled/failed/timeout）、`durations`（`ocrMs` / `visionMs` / `deepseekFirstTokenMs` / `firstDisplayMs` / `firstSegmentAfterTokenMs` / `completeMs` / `endToEndMs` 的 count/P50/P90/P95）、`byModel` 分组；延迟样本与任务表均有界（`max_samples=200`、`max_tasks=50`）。
+- 隐私：延迟样本只保存时间/状态/provider/model/耗时，不保存图片原始字节、base64、题目文本、回答正文或 API Key；指标输出不含上述内容（`test_screenshot_e2e_v22.py` 断言）。
+
+### 7.3 V2.2 性能设计要点（已实现）
+
+- 快捷键触发后桌面立即切换至截图模式并展示任务状态；采集完成即调用 Core 分析，无需额外串行等待。
+- 桌面本地采集/编码与 Core 识别解耦；识别结果先于编程题回答推送到 UI，用户可先核对题目；回答流式输出，首段显示先于完整代码补全；大 chunk 在 Runtime 中按 4000 字符切片，delta 序列连续。
+- 仅进行一次 OCR→必要时 Vision 的识别链（Vision 默认关闭）；编程题回答只做一次模型流式调用；重新生成/追问为独立任务，不阻塞也不覆盖父任务。
+- 并发上限与超时：默认 `max_concurrent=3`、`task_timeout_seconds=120`、可重试识别错误最多 1 次受控重试；防止无界并发/模型调用。
+- 不记录无意义 Mock 延迟作为真实成绩；测试中的注入耗时仅验证计时链路与字段完整性。
+
+### 7.4 本次自动化结果与未完成
+
+- **自动化（注入 Provider/FakeClock）**：`test_screenshot_runtime_v22.py` 验证 T0–T7 完整记录、`ocrMs`、首 Token、首段显示、完整回答、`byModel`、有界样本；`test_screenshot_api_v22.py` 验证 `/api/latency/metrics` screenshot 分项与 T6 上报；`test_screenshot_e2e_v22.py` 验证场景 A T0–T7 完整落盘与场景 G 长代码分片；`test_scenario_h_accelerated_soak_resources_stay_bounded` 验证 150 轮任务后 `history ≤ 10`、`runtime.metrics().tasks ≤ 10`、`latency.sampleCount ≤ 20`、无残留 asyncio 任务。桌面 `Overlay.vue` 的 T6 显示检查与 `answer-latency.ts` 同源思路，实机显示时序未测。
+- **真实环境（BLOCKED）**：真实 RapidOCR 本地耗时、真实 Vision 网络耗时、真实 DeepSeek 首 Token 与完整回答耗时、Windows Electron 实机首段显示耗时均未测量（无 Key/无实机图形会话）。设置 `RTC_LATENCY_ENV=real-screenshot` 后通过 `GET /api/latency/metrics` 单独采集，不得与注入数据混算；不得承诺所有网络和模型环境都能在 1 秒内完成完整回答。
+- **30 分钟真实截图长稳**：NOT_RUN；仅有 150 轮加速有界测试，需在真实 Provider/GPU/OCR 与 Electron 实机下单独执行 30 分钟并记录内存、任务数、延迟曲线后才能判定通过。

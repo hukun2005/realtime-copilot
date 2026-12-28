@@ -119,6 +119,10 @@ export interface CopilotBridge {
   reanalyzeScreenshot(requestId: string, style?: string): Promise<{ requestId: string }>
   /** 清除主进程为该截图任务保留的内存图片副本（不删除历史列表）。 */
   forgetScreenshot(requestId: string): Promise<{ forgotten: boolean }>
+  /** 用户主动保存当前截图到本地文件（弹出系统保存对话框）。 */
+  saveScreenshot(requestId: string): Promise<{ saved: boolean; path?: string }>
+  /** 清空 Core 截图历史、主进程内存图片副本与本地临时截图文件。 */
+  clearScreenshotHistory(): Promise<{ cleared: number; tempRemoved: number }>
   /** 上报截图首段答案在桌面实际显示时间（独立截图 T6 指标）。 */
   reportScreenshotLatency(report: ScreenshotLatencyReport): Promise<{ recorded: boolean }>
   /** 订阅主进程截图采集与 Core 截图事件。 */

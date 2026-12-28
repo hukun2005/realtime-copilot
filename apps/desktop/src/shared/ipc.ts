@@ -22,6 +22,7 @@ export const IPC_INVOKE_CHANNELS = [
   'copilot:screenshot-region-cancel',
   'copilot:screenshot-save',
   'copilot:screenshot-clear',
+  'copilot:screenshot-history-clear',
   'copilot:screenshot-analyze',
   'copilot:screenshot-followup',
   'copilot:screenshot-regenerate',

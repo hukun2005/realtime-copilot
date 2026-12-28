@@ -509,6 +509,34 @@ async function clearCurrentScreenshot(): Promise<void> {
   }
 }
 
+async function saveCurrentScreenshot(): Promise<void> {
+  const requestId = currentScreenshot.value?.requestId
+  if (!requestId) return
+  screenshotError.value = null
+  screenshotNotice.value = null
+  try {
+    const result = await window.copilot.saveScreenshot(requestId)
+    screenshotNotice.value = result.saved ? '截图已保存到本地' : '已取消保存'
+  } catch (cause) {
+    screenshotError.value = describe(cause)
+  }
+}
+
+async function clearAllScreenshotHistory(): Promise<void> {
+  screenshotError.value = null
+  screenshotNotice.value = null
+  try {
+    const result = await window.copilot.clearScreenshotHistory()
+    pendingScreenshotDisplay.clear()
+    screenshotState.clearHistory()
+    showScreenshotHistory.value = false
+    syncScreenshot()
+    screenshotNotice.value = `已清空截图历史（${result.cleared} 条）并清理本地临时截图`
+  } catch (cause) {
+    screenshotError.value = describe(cause)
+  }
+}
+
 function selectScreenshotHistory(requestId: string): void {
   if (screenshotState.select(requestId)) {
     showScreenshotHistory.value = false
@@ -895,6 +923,16 @@ onUnmounted(() => {
       <div v-if="showScreenshotHistory" class="screenshot-history" data-testid="screenshot-history">
         <div class="section-head">
           <span>截图历史（{{ screenshotHistory.length }}）</span>
+          <span class="spacer" />
+          <button
+            type="button"
+            class="icon"
+            :disabled="screenshotHistory.length === 0"
+            data-testid="screenshot-history-clear"
+            @click="clearAllScreenshotHistory"
+          >
+            清空历史
+          </button>
           <button type="button" class="icon" @click="showScreenshotHistory = false">关闭</button>
         </div>
         <p v-if="screenshotHistory.length === 0" class="muted">还没有截图记录。</p>
@@ -1088,6 +1126,14 @@ onUnmounted(() => {
               简洁
             </button>
           </div>
+          <button
+            type="button"
+            :disabled="!currentScreenshot || !currentScreenshot.previewDataUrl"
+            data-testid="screenshot-save"
+            @click="saveCurrentScreenshot"
+          >
+            保存截图
+          </button>
           <button type="button" :disabled="!currentScreenshot" data-testid="screenshot-clear" @click="clearCurrentScreenshot">
             清除当前截图
           </button>

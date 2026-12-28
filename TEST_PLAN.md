@@ -1,7 +1,7 @@
 # 测试与测量计划
 
 本文定义"什么算通过"。任何阶段宣称完成，都必须能指向本文中的具体门禁。
-当前**没有任何测试代码**，全部命令标注 `[计划]`，在对应阶段建立后才可执行。
+早期阶段的部分条目仍保留 `[计划]` 标记；当前实际测试以 `services/copilot-core/tests`、`services/audio-capture/tests`、`packages/protocol/tests`、`apps/desktop/tests` 与 `docs/PROJECT_STATUS.md` 为准，V2.2 测试矩阵见本文末尾。
 
 ---
 
@@ -540,3 +540,41 @@ Windows 专属测试（L2 的 WASAPI 部分、L4 的 UI）只在 Windows runner 
 | 安全与数据生命周期 | `uv run pytest -q services/copilot-core/tests/test_security_v21.py` | 不可信内容标签转义与包裹、日志脱敏、删除简历级联清理仓库/快照/报告/知识块、一键清空内存与 stale active_resume_id |
 
 **CI 门禁原则**：不得跳过失败测试、不得降低断言、不得用 Mock 冒充真实环境；真实 Key/实机项在 `docs/PROJECT_STATUS.md` 标 BLOCKED。
+
+---
+
+## V2.2 截图问答测试矩阵（2026-12-28）
+
+> 所有自动化用例的 Provider/Engine 均为注入实现（FakeOcr、FakeVision、注入流式 Engine、TestClient 注入运行时），**不是真实 OCR/Vision/DeepSeek/Electron 实测**。运行命令均为实际执行并通过。
+
+| 层次 | 测试文件 | 覆盖内容 | 本次结果 |
+|---|---|---|---|
+| 协议 | `packages/protocol/tests/protocol.spec.ts` + `packages/protocol/python/tests/test_protocol.py` | 7 个 `screenshot.*` 事件 Schema/生成物/fixtures；全部 fixtures 数量等于 `EVENT_TYPES`；信封 required 兼容；TS/Python 类型一致 | 42 passed |
+| Core 单元/识别 | `services/copilot-core/tests/test_screenshot_ocr_v22.py`（5）、`test_screenshot_vision_v22.py`（9）、`test_screenshot_recognizer_v22.py`（21） | OCR 正常/失败/未配置/输出解析；Vision 配置隐私/无 Key/超时/401/403/402/404/429/5xx/网络/多图；OCR 与 Vision 互补、降级、`uncertain`、警告、不编造约束、Prompt Injection 包裹 | 35 passed |
+| Core 编程题引擎 | `test_screenshot_programming_v22.py`（11） | 8 种语言与语言优先规则、六段结构 Prompt、复杂度与 7 类测试用例要求、简洁/详细、追问上下文继承、防注入、有界上下文、解析 | 11 passed |
+| Core 运行时/隔离 | `test_screenshot_runtime_v22.py`（20） | 完整生命周期事件顺序、重复 requestId 幂等、新截图不覆盖旧任务、并发上限/429 语义、单任务取消、超时、可重试/不可重试错误、重试上限、无 answer runtime、未知异常不泄漏、追问/重新生成、历史清理、延迟 T0–T7 有界、语音+截图并发完成、取消截图不影响语音、取消语音不影响截图 | 20 passed |
+| Core API | `test_screenshot_api_v22.py`（11） | `/api/screenshot/config` 不暴露 Key、鉴权 401、分析/重复幂等/校验错误码/并发 busy 429、取消、追问/重新生成及错误、T6 上报、`/api/latency/metrics` screenshot 分项、历史导出与删除数据清理 | 11 passed |
+| Core 端到端 A–H | `test_screenshot_e2e_v22.py`（6） | A 截图→OCR→回答+T0–T7；B OCR 失败→Vision；C Vision 超时→OCR 降级 uncertain 不编造；D 连续快速截图互不覆盖；G 长代码单块 9000+ 字符分片≤4000 且序列连续；H 150 轮加速长稳任务表/延迟样本有界、无残留 asyncio 任务 | 6 passed |
+| 桌面采集/快捷键/状态/IPC/UI 工具 | `apps/desktop/tests/screenshot-capture.test.ts`（14）、`shortcut-registry.test.ts`、`overlay-settings.test.ts`、`window-bounds.test.ts`、`screenshot-state.test.ts`（8）、`screenshot-events.test.ts`（8）、`screenshot-format.test.ts`（8）、`preload-whitelist.test.ts`、`overlay-state.test.ts`、`answer-latency.test.ts` 等 | 快捷键注册/冲突/重新注册/注销；三种采集与多显示器/DPI/缩放/取消/超时/尺寸与大小限制/临时文件清理；CoreConnection 截图事件门控与独立转发；ScreenshotOverlayState 流式/完成/取消/失败/追问/历史选择；六段解析/轻量高亮转义/长代码/复制/时间格式；固定 IPC 白名单与无通用 send/invoke | 112 passed（15 文件） |
+| C# | `services/audio-capture/tests/AudioCapture.Tests.csproj` | 新增协议 fixtures 后音频帧/控制协议/DTO 回归 | 91 passed |
+| 构建/静态 | `ruff check ...`、`pnpm -C apps/desktop run typecheck`、`pnpm -C apps/desktop build` | 代码检查、类型检查、renderer/main 构建 | 通过 |
+
+### 场景 A–H 与验收对应
+
+| 场景 | 自动化证据 | 状态 |
+|---|---|---|
+| A 截图成功 → OCR 成功 → AI 回答成功 | `test_screenshot_e2e_v22.py::test_scenario_a_capture_ocr_answer_with_t0_t7`、`test_screenshot_api_v22.py::test_analyze_success_and_duplicate_request_is_idempotent` | PASS（注入） |
+| B 截图成功 → OCR 失败 → Vision 补充 | `test_screenshot_e2e_v22.py::test_scenario_b_ocr_failure_falls_back_to_vision`、`test_screenshot_recognizer_v22.py` | PASS（Fake） |
+| C 截图成功 → Vision 超时 → 正确降级 | `test_screenshot_e2e_v22.py::test_scenario_c_vision_timeout_degrades_to_uncertain_ocr_result`、`test_screenshot_recognizer_v22.py` | PASS（Fake） |
+| D 连续快速截图 → 任务互不覆盖 | `test_screenshot_runtime_v22.py::test_new_capture_does_not_overwrite_previous_request`、`test_scenario_d_rapid_consecutive_screenshots_do_not_overwrite`、`screenshot-state.test.ts` | PASS（注入/逻辑） |
+| E 语音回答进行中 → 启动截图任务 → 两任务均正常 | `test_screenshot_runtime_v22.py::test_dual_mode_concurrent_voice_and_screenshot_complete_independently` | PASS（注入） |
+| F 截图进行中 → 取消截图 → 语音不受影响 | `test_screenshot_runtime_v22.py::test_cancel_screenshot_does_not_affect_running_voice_answer`、`test_cancel_voice_does_not_affect_running_screenshot_answer` | PASS（注入） |
+| G 长代码输出 → 悬浮窗正常滚动与复制 | 流式分片：`test_scenario_g_long_code_output_is_split_into_bounded_deltas`；解析/高亮/长代码：`screenshot-format.test.ts`；滚动容器样式与复制按钮由构建与代码审查保证 | 逻辑 PASS；**Electron 实机滚动/剪贴板 BLOCKED** |
+| H 连续运行 30 分钟 → 无明显内存泄漏与任务残留 | 加速长稳：`test_scenario_h_accelerated_soak_resources_stay_bounded`（150 轮）；真实 30 分钟未执行 | 加速 PASS；**真实 30 分钟 NOT_RUN**（不得写 PASS） |
+
+### V2.2 未纳入自动化 / BLOCKED 项
+
+- 真实 Windows Electron 实机截图（多显示器不同 DPI/缩放、框选、快捷键冲突、保存对话框、窗口大小记忆、字号、滚动、复制）：需要图形会话人工验收，见 `docs/PROJECT_STATUS.md` §7.3 步骤。
+- 真实 RapidOCR 中英文/代码/公式/表格识别精度：当前环境未安装 RapidOCR，自动化仅覆盖编排逻辑。
+- 真实 Vision 图像理解服务与真实 DeepSeek 流式编程题回答：需要用户提供 API Key 与服务配置（仅环境变量），当前无 Key。
+- 30 分钟真实截图链路长稳：NOT_RUN；需配置真实 Provider 后单独运行并记录资源曲线，不得使用 150 轮加速结果冒充。
